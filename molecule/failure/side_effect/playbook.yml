@@ -5,7 +5,9 @@
   gather_facts: false
   tasks:
     - name: Read the files
-      ansible.builtin.shell: set -o pipefail; ls -la --time-style=full-iso /etc/wireguard /etc/systemd/network; sha256sum /etc/wireguard/* /etc/systemd/network/*
+      ansible.builtin.shell: >-
+        set -o pipefail; ls -la --time-style=full-iso /etc/wireguard /etc/systemd/network;
+        find /etc/wireguard /etc/systemd/network -type f -exec sha256sum {} +
       args:
         executable: /bin/bash
       register: molecule_before
@@ -72,7 +74,9 @@
         fail_msg: "{{ molecule_run.stdout_lines[-12:] }}"
 
     - name: Read the files again
-      ansible.builtin.shell: set -o pipefail; ls -la --time-style=full-iso /etc/wireguard /etc/systemd/network; sha256sum /etc/wireguard/* /etc/systemd/network/*
+      ansible.builtin.shell: >-
+        set -o pipefail; ls -la --time-style=full-iso /etc/wireguard /etc/systemd/network;
+        find /etc/wireguard /etc/systemd/network -type f -exec sha256sum {} +
       args:
         executable: /bin/bash
       register: molecule_after

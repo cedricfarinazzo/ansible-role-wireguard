@@ -136,10 +136,12 @@ Each peer has exactly one of `host` or `public_key`.
 
 | Change | systemd-networkd | wg-quick |
 |--------|------------------|----------|
-| Peers, listen port, fwmark, a rotated key | `networkctl reload`, `wg syncconf`, then `networkctl reconfigure` for the routes: unchanged peers keep their sessions | `wg syncconf`: unchanged peers keep their sessions |
-| Addresses, MTU | `networkctl reconfigure <interface>`: the link stays | `wg-quick@<interface>` restarts and the interface is recreated |
+| Peers, listen port, fwmark, a rotated key | `wg syncconf`, and the routes of changed `allowed_ips` set by the role: unchanged peers keep their sessions. networkd reads the new `.netdev` at its next start | `wg syncconf` and the routes, the same way |
+| Addresses, MTU | `networkctl reload` and `reconfigure <interface>`: the link stays, but networkd re-applies the whole `.netdev`, so every peer handshakes again | `wg-quick@<interface>` restarts and the interface is recreated |
 | `wireguard_route_allowed_ips`, `wireguard_key_dir` | Applied like a peer change | `wg-quick@<interface>` restarts |
 | A new interface | `systemd-networkd` is enabled and started, and `networkctl reload` creates the interface | `wg-quick@<interface>` is enabled and started |
+
+The role does not run `networkctl reload` for a peer change: systemd-networkd 257 and later replace every peer when they reload a changed `.netdev`, which resets every session. A `/0` prefix in `allowed_ips` (a full tunnel) is routed by the backend at interface start only; with networkd prefer `wireguard_route_allowed_ips: false` and your own policy routing for it.
 
 `wg syncconf` needs the private key in its input. The role feeds it from the key file inside a shell pipe on the host, so the key never reaches Ansible's output or the controller.
 

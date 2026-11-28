@@ -32,7 +32,7 @@
         molecule_label: key rotation
         molecule_args:
           - -e
-          - wireguard_rotate_key=true
+          - '{"wireguard_rotate_key": true}'
         molecule_expect: ok
 
     - name: Read the public keys again

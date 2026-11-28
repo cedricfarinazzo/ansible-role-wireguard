@@ -8,7 +8,11 @@
   tasks:
     - name: The kept tunnel carries traffic
       ansible.builtin.command: ping -c 2 -W 2 10.20.0.{{ 2 if molecule_index | int == 1 else 1 }}
+      register: molecule_ping
       changed_when: false
+      until: molecule_ping.rc == 0
+      retries: 10
+      delay: 1
       when: molecule_index | int < 3
 
     - name: Read the public key

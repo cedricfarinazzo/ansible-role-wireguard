@@ -41,8 +41,8 @@
     - name: The spokes changed, the hub did not
       ansible.builtin.assert:
         that:
-          - molecule_run.stdout is search('spoke-a-[^ ]* +: ok=[0-9]+ +changed=[1-9]')
-          - molecule_run.stdout is search('hub-hub-spoke-[^ ]* +: ok=[0-9]+ +changed=0 ')
+          - "molecule_run.stdout is search('spoke-a-[^ ]* +: ok=[0-9]+ +changed=[1-9]')"
+          - "molecule_run.stdout is search('hub-hub-spoke-[^ ]* +: ok=[0-9]+ +changed=0 ')"
         fail_msg: "{{ molecule_run.stdout_lines[-6:] }}"
 
     - name: The other spoke answers through the hub
