@@ -24,13 +24,22 @@
   ansible.builtin.shell:
     cmd: |
       set -u
-      for p in {{ __wireguard_route_add | join(' ') }}; do ip route replace "$p" dev '{{ wireguard_interface }}'; done
+      # A route already there is left alone: only an added or removed route reports a change
+      for p in {{ __wireguard_route_add | join(' ') }}; do
+        if [ -z "$(ip route show exact "$p" dev '{{ wireguard_interface }}')" ]; then
+          ip route replace "$p" dev '{{ wireguard_interface }}' && echo "added $p"
+        fi
+      done
       # Never a kernel route (the prefix of an address): only routes a backend or this task added
       for p in {{ __wireguard_route_del | join(' ') }}; do
-        for proto in boot static; do ip route del "$p" dev '{{ wireguard_interface }}' proto $proto 2>/dev/null || true; done
+        for proto in boot static; do
+          ip route del "$p" dev '{{ wireguard_interface }}' proto $proto 2>/dev/null && echo "removed $p"
+        done
       done
+      exit 0
     executable: /bin/bash
-  changed_when: true
+  register: __wireguard_routes
+  changed_when: __wireguard_routes.stdout | length > 0
   when:
     - wireguard_route_allowed_ips
     - __wireguard_route_add | length > 0 or __wireguard_route_del | length > 0
