@@ -1,0 +1,15 @@
+# {{ ansible_managed }}
+# iface {{ __wireguard_quick_iface_hash }}
+[Interface]
+{% for a in wireguard_addresses %}
+Address = {{ a }}
+{% endfor %}
+{% if wireguard_mtu | string | length > 0 %}
+MTU = {{ wireguard_mtu }}
+{% endif %}
+{% if not wireguard_route_allowed_ips %}
+Table = off
+{% endif %}
+# The key stays in its own file: wg-quick sets it once the interface exists
+PostUp = wg set %i private-key {{ __wireguard_key_file }}
+{{ __wireguard_sync }}

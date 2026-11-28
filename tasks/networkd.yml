@@ -1,0 +1,55 @@
+---
+# .netdev: the device, key file, port and peers; .network: addresses and MTU. Group systemd-network, 0640: a
+# preshared key may sit in the .netdev, and networkd reads both files as that group.
+- name: The netdev file is rendered
+  ansible.builtin.template:
+    src: wireguard.netdev.j2
+    dest: "{{ __wireguard_netdev }}"
+    owner: root
+    group: systemd-network
+    mode: "0640"
+  register: __wireguard_netdev_file
+  no_log: "{{ __wireguard_secret }}"
+
+- name: The network file is rendered
+  ansible.builtin.template:
+    src: wireguard.network.j2
+    dest: "{{ __wireguard_network }}"
+    owner: root
+    group: systemd-network
+    mode: "0640"
+  register: __wireguard_network_file
+
+- name: Systemd-networkd runs and starts at boot
+  ansible.builtin.systemd_service:
+    name: systemd-networkd.service
+    state: started
+    enabled: true
+
+- name: The runtime is updated
+  when: not ansible_check_mode
+  block:
+    # A new .netdev creates its device on reload; a changed one is applied by wg syncconf below (networkd before 257
+    # ignores a changed .netdev on reload)
+    - name: Systemd-networkd reloads its files
+      ansible.builtin.command: networkctl reload
+      changed_when: true
+      when: __wireguard_netdev_file is changed or __wireguard_network_file is changed
+
+    - name: Wait for the interface
+      ansible.builtin.command: ip link show dev {{ wireguard_interface }}
+      register: __wireguard_link
+      changed_when: false
+      until: __wireguard_link.rc == 0
+      retries: 30
+      delay: 1
+
+    - name: Peers, port and key applied live
+      ansible.builtin.include_tasks: sync.yml
+      when: __wireguard_netdev_file is changed or __wireguard_genkey is changed
+
+    # Addresses and MTU of a changed .network, and the routes of changed allowed_ips, set on the running link
+    - name: The interface takes its new addresses, MTU and routes
+      ansible.builtin.command: networkctl reconfigure {{ wireguard_interface }}
+      changed_when: true
+      when: __wireguard_network_file is changed or __wireguard_netdev_file is changed

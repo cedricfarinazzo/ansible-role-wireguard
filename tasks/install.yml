@@ -1,0 +1,33 @@
+---
+# In check mode apt does not refresh its lists: on a fresh host it would fail on an unknown package. The missing
+# packages are read first; check mode reports them and installs nothing.
+- name: Read the installed packages
+  ansible.builtin.command:
+    argv: "{{ ['dpkg-query', '-W', '-f', '${Package} ${db:Status-Status}\\n'] + wireguard_packages }}"
+  register: __wireguard_dpkg
+  changed_when: false
+  failed_when: __wireguard_dpkg.rc not in [0, 1]
+  check_mode: false
+  when: wireguard_packages | length > 0
+
+- name: Missing packages are installed
+  ansible.builtin.apt:
+    name: "{{ __wireguard_missing }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when:
+    - __wireguard_missing | length > 0
+    - not ansible_check_mode
+
+- name: Missing packages would be installed
+  ansible.builtin.debug:
+    msg: "Check mode: would install {{ __wireguard_missing | join(', ') }}"
+  changed_when: true
+  when:
+    - __wireguard_missing | length > 0
+    - ansible_check_mode
+
+- name: The tools are there
+  ansible.builtin.set_fact:
+    __wireguard_tools: "{{ __wireguard_missing | length == 0 or not ansible_check_mode }}"

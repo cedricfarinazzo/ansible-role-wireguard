@@ -1,0 +1,54 @@
+---
+# One file, root 0600 (it may hold preshared keys); the private key stays in its own file (PostUp).
+- name: Read the interface settings of the current file
+  ansible.builtin.command: grep -m1 -o '^# iface [0-9a-f]*' {{ __wireguard_quick_conf }}
+  register: __wireguard_quick_old
+  changed_when: false
+  # A missing file (rc 2) is a first run
+  failed_when: false
+  check_mode: false
+
+- name: The configuration directory exists
+  ansible.builtin.file:
+    path: "{{ __wireguard_quick_conf | dirname }}"
+    state: directory
+    owner: root
+    group: "{{ __wireguard_key_dir_group if wireguard_key_dir == __wireguard_quick_conf | dirname else 'root' }}"
+    mode: "{{ __wireguard_key_dir_mode if wireguard_key_dir == __wireguard_quick_conf | dirname else '0700' }}"
+
+- name: The wg-quick file is rendered
+  ansible.builtin.template:
+    src: wg-quick.conf.j2
+    dest: "{{ __wireguard_quick_conf }}"
+    owner: root
+    group: root
+    mode: "0600"
+  register: __wireguard_quick_file
+  no_log: "{{ __wireguard_secret }}"
+
+- name: Wg-quick runs the interface and starts at boot
+  ansible.builtin.systemd_service:
+    name: wg-quick@{{ wireguard_interface }}.service
+    state: started
+    enabled: true
+  register: __wireguard_quick_started
+  when: __wireguard_tools
+
+# Addresses, MTU and routes are set by wg-quick up only: a change recreates the interface
+- name: Wg-quick recreates the interface for its new addresses, MTU or routes
+  ansible.builtin.systemd_service:
+    name: wg-quick@{{ wireguard_interface }}.service
+    state: restarted
+  register: __wireguard_quick_restarted
+  when:
+    - __wireguard_tools
+    - __wireguard_quick_started is not changed
+    - __wireguard_quick_old.stdout != '# iface ' ~ __wireguard_quick_iface_hash
+
+- name: Peers, port and key applied live
+  ansible.builtin.include_tasks: sync.yml
+  when:
+    - not ansible_check_mode
+    - __wireguard_quick_started is not changed
+    - __wireguard_quick_restarted is not changed
+    - __wireguard_quick_file is changed or __wireguard_genkey is changed

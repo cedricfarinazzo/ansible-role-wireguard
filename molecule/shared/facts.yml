@@ -1,0 +1,22 @@
+---
+# Converge again with a play of its own and check the facts against the interface: wireguard_public_key and
+# wireguard_info for wg0 hold what `wg show` and the inventory say.
+- name: Facts
+  hosts: nodes
+  tasks:
+    - name: The role runs
+      ansible.builtin.include_role:
+        name: ../../../ansible-role-wireguard
+
+    - name: Read the public key of wg0
+      ansible.builtin.command: wg show wg0 public-key
+      register: molecule_pub
+      changed_when: false
+
+    - name: The facts hold the key and the addresses
+      ansible.builtin.assert:
+        that:
+          - wireguard_public_key == molecule_pub.stdout
+          - wireguard_info.wg0.public_key == molecule_pub.stdout
+          - wireguard_info.wg0.addresses == wireguard_addresses
+          - wireguard_info.wg0.endpoint == wireguard_endpoint

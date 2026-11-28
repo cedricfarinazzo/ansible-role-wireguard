@@ -1,0 +1,103 @@
+---
+# Each option read back from the kernel: MTU (ip link), fwmark, keepalive, preshared key, ports and endpoints
+# (wg show), routes for allowed_ips on wg0 only; handshakes on both interfaces, IPv6 on wg1.
+- name: The nodes' addresses
+  hosts: nodes
+  gather_facts: true
+  gather_subset:
+    - network
+
+- name: Verify
+  hosts: nodes
+  gather_facts: false
+  vars:
+    molecule_peer_index: "{{ hostvars[molecule_peer].molecule_index }}"
+  tasks:
+    - name: Wg0 answers, with a handshake
+      ansible.builtin.include_tasks: ../../shared/handshake.yml
+      vars:
+        molecule_targets:
+          - 10.50.0.{{ molecule_peer_index }}
+
+    - name: Wg1 answers over IPv4 and IPv6, with a handshake
+      ansible.builtin.include_tasks: ../../shared/handshake.yml
+      vars:
+        molecule_if: wg1
+        molecule_targets:
+          - 10.51.0.{{ molecule_peer_index }}
+          - fd51::{{ molecule_peer_index }}
+        molecule_peer_count: 1
+
+    - name: Read the MTUs
+      ansible.builtin.shell: set -o pipefail; for i in wg0 wg1; do ip -o link show dev $i | grep -o 'mtu [0-9]*'; done
+      args:
+        executable: /bin/bash
+      register: molecule_mtu
+      changed_when: false
+
+    - name: MTU 1380 on wg0, 1300 on wg1
+      ansible.builtin.assert:
+        that: molecule_mtu.stdout_lines == ['mtu 1380', 'mtu 1300']
+        fail_msg: "{{ molecule_mtu.stdout_lines }}"
+
+    - name: Read the settings of both interfaces
+      ansible.builtin.shell: |
+        set -o pipefail
+        wg show wg0 fwmark
+        wg show wg0 persistent-keepalive | cut -f2
+        wg show wg0 preshared-keys | cut -f2
+        wg show wg0 listen-port
+        wg show wg1 fwmark
+        wg show wg1 persistent-keepalive | cut -f2
+        wg show wg1 preshared-keys | cut -f2
+        wg show wg1 listen-port
+      args:
+        executable: /bin/bash
+      register: molecule_wg
+      changed_when: false
+      no_log: true
+
+    - name: Fwmark, keepalive and preshared key on wg0; keepalive and no preshared key on wg1; the ports
+      ansible.builtin.assert:
+        that:
+          - molecule_wg.stdout_lines[:4] == ['0x1092', '7', molecule_psk, '51820']
+          - molecule_wg.stdout_lines[4:7] == ['off', '9', '(none)']
+          - (molecule_wg.stdout_lines[7] == '51821') == (molecule_index | int == 1)
+      no_log: true
+
+    - name: Read the routes
+      ansible.builtin.shell: set -o pipefail; ip route show dev wg0; echo --; ip route show dev wg1
+      args:
+        executable: /bin/bash
+      register: molecule_routes
+      changed_when: false
+
+    - name: The peer's subnet routed through wg0, nothing beyond the connected prefix on wg1
+      ansible.builtin.assert:
+        that:
+          - molecule_routes.stdout is search('192.168.6' ~ molecule_peer_index ~ '.0/24')
+          - molecule_routes.stdout.split('--')[1] is not search('192.168')
+          - molecule_routes.stdout.split('--')[1] is not search('10.51.0.' ~ molecule_peer_index ~ ' ')
+        fail_msg: "{{ molecule_routes.stdout_lines }}"
+
+- name: Verify the dial-out side
+  hosts: nodes
+  gather_facts: false
+  tasks:
+    - name: Read the endpoints of wg1
+      ansible.builtin.command: wg show wg1 endpoints
+      register: molecule_ep
+      changed_when: false
+
+    - name: Node b dials node a; node a has no endpoint configured for b, only the one it learned
+      ansible.builtin.assert:
+        that:
+          - molecule_index | int == 1 or molecule_ep.stdout is search(hostvars[molecule_peer].ansible_facts.default_ipv4.address ~ ':51821')
+        fail_msg: "{{ molecule_ep.stdout_lines }}"
+
+    - name: Node a's file has no endpoint
+      ansible.builtin.command: grep -c '^Endpoint' /etc/wireguard/wg1.conf
+      register: molecule_noep
+      changed_when: false
+      failed_when: molecule_noep.stdout != '0'
+      when: molecule_index | int == 1

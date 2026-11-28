@@ -1,0 +1,36 @@
+# {{ ansible_managed }}
+[NetDev]
+Name={{ wireguard_interface }}
+Kind=wireguard
+
+[WireGuard]
+PrivateKeyFile={{ __wireguard_key_file }}
+{% if wireguard_listen_port | string | length > 0 %}
+ListenPort={{ wireguard_listen_port }}
+{% endif %}
+{% if wireguard_fwmark | string | length > 0 %}
+FirewallMark={{ wireguard_fwmark }}
+{% endif %}
+{% if wireguard_route_allowed_ips %}
+RouteTable=main
+{% endif %}
+{% for p in __wireguard_peers_resolved %}
+
+[WireGuardPeer]
+{% if p.name | length > 0 %}
+# {{ p.name }}
+{% endif %}
+PublicKey={{ p.public_key }}
+{% if p.preshared_key | length > 0 %}
+PresharedKey={{ p.preshared_key }}
+{% endif %}
+{% if p.allowed_ips | length > 0 %}
+AllowedIPs={{ p.allowed_ips | join(',') }}
+{% endif %}
+{% if p.endpoint | length > 0 %}
+Endpoint={{ p.endpoint }}
+{% endif %}
+{% if p.persistent_keepalive | int > 0 %}
+PersistentKeepalive={{ p.persistent_keepalive }}
+{% endif %}
+{% endfor %}

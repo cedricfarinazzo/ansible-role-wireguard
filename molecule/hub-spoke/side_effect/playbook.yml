@@ -1,0 +1,54 @@
+---
+# Reruns change nothing; then the spokes allow the whole tunnel subnet through the hub, which forwards: spoke to
+# spoke works, through the hub.
+- name: Reruns
+  hosts: nodes
+  gather_facts: false
+  tasks:
+    - name: Rerun with no change
+      ansible.builtin.include_tasks: ../../shared/recap.yml
+      vars:
+        molecule_label: no change
+        molecule_args: []
+        molecule_expect: ok
+
+    - name: Nothing changed
+      ansible.builtin.assert:
+        that: molecule_run.stdout is not search('changed=[1-9]')
+        fail_msg: "{{ molecule_run.stdout_lines[-6:] }}"
+
+- name: The hub forwards
+  hosts: hub
+  gather_facts: false
+  tasks:
+    - name: IPv4 forwarding on the hub
+      ansible.builtin.command: sysctl -w net.ipv4.ip_forward=1
+      changed_when: true
+
+- name: Spoke to spoke through the hub
+  hosts: spokes
+  gather_facts: false
+  tasks:
+    - name: Rerun, the spokes allow the tunnel subnet from the hub
+      ansible.builtin.include_tasks: ../../shared/recap.yml
+      vars:
+        molecule_label: spokes allow 10.30.0.0/24
+        molecule_args:
+          - -e
+          - '{"molecule_spoke_allowed": ["10.30.0.0/24"]}'
+        molecule_expect: ok
+
+    - name: The spokes changed, the hub did not
+      ansible.builtin.assert:
+        that:
+          - molecule_run.stdout is search('spoke-a-[^ ]* +: ok=[0-9]+ +changed=[1-9]')
+          - molecule_run.stdout is search('hub-hub-spoke-[^ ]* +: ok=[0-9]+ +changed=0 ')
+        fail_msg: "{{ molecule_run.stdout_lines[-6:] }}"
+
+    - name: The other spoke answers through the hub
+      ansible.builtin.command: ping -c 1 -W 2 {{ '10.30.0.3' if inventory_hostname is search('spoke-a') else '10.30.0.2' }}
+      register: molecule_through
+      changed_when: false
+      until: molecule_through.rc == 0
+      retries: 10
+      delay: 1

@@ -1,0 +1,25 @@
+---
+# Shared by the scenarios that converge: the tools the checks use, and udev. systemd-networkd configures a link only
+# once udev has initialized it; a container starts no udevd by itself.
+- name: Prepare
+  hosts: all
+  tasks:
+    - name: Packages start their services on install, as on a host
+      ansible.builtin.file:
+        path: /usr/sbin/policy-rc.d
+        state: absent
+
+    - name: Tools and udev are installed
+      ansible.builtin.apt:
+        name:
+          - iproute2
+          - iputils-ping
+          - procps
+          - udev
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Udev runs
+      ansible.builtin.systemd_service:
+        name: systemd-udevd.service
+        state: started

@@ -1,0 +1,104 @@
+---
+dependency:
+  name: shell
+  command: sh -c 'ansible-galaxy collection install -r "$MOLECULE_SCENARIO_DIRECTORY/../shared/collections.yml"'
+driver:
+  name: docker
+# A hub and two spokes behind NAT: spokes dial out with a keepalive, the hub has no endpoint for them
+platforms:
+  - name: wireguard-hub-hub-spoke-${MOLECULE_DISTRO:-debian13}
+    hostname: wg-hub
+    image: "geerlingguy/docker-${MOLECULE_DISTRO:-debian13}-ansible:latest"
+    command: ${MOLECULE_DOCKER_COMMAND:-""}
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+    cgroupns_mode: host
+    # NET_ADMIN and a writable /sys: WireGuard links, udev, sysctl
+    privileged: true
+    pre_build_image: true
+    networks:
+      - name: wireguard-hub-spoke-${MOLECULE_DISTRO:-debian13}
+    groups:
+      - nodes
+      - hub
+  - name: wireguard-spoke-a-hub-spoke-${MOLECULE_DISTRO:-debian13}
+    hostname: wg-spoke-a
+    image: "geerlingguy/docker-${MOLECULE_DISTRO:-debian13}-ansible:latest"
+    command: ${MOLECULE_DOCKER_COMMAND:-""}
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+    cgroupns_mode: host
+    # NET_ADMIN and a writable /sys: WireGuard links, udev, sysctl
+    privileged: true
+    pre_build_image: true
+    networks:
+      - name: wireguard-hub-spoke-${MOLECULE_DISTRO:-debian13}
+    groups:
+      - nodes
+      - spokes
+  - name: wireguard-spoke-b-hub-spoke-${MOLECULE_DISTRO:-debian13}
+    hostname: wg-spoke-b
+    image: "geerlingguy/docker-${MOLECULE_DISTRO:-debian13}-ansible:latest"
+    command: ${MOLECULE_DOCKER_COMMAND:-""}
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+    cgroupns_mode: host
+    # NET_ADMIN and a writable /sys: WireGuard links, udev, sysctl
+    privileged: true
+    pre_build_image: true
+    networks:
+      - name: wireguard-hub-spoke-${MOLECULE_DISTRO:-debian13}
+    groups:
+      - nodes
+      - spokes
+provisioner:
+  name: ansible
+  playbooks:
+    prepare: ../shared/prepare.yml
+    converge: ../shared/converge.yml
+    side_effect: side_effect/playbook.yml
+    verify: verify/playbook.yml
+    destroy: ../shared/destroy.yml
+  inventory:
+    group_vars:
+      all:
+        ansible_become: false
+      hub:
+        wireguard_addresses:
+          - 10.30.0.1/24
+        # The only host with an endpoint: the spokes dial it
+        wireguard_endpoint: "{{ ansible_facts.default_ipv4.address }}:51820"
+        wireguard_peers:
+          - host: wireguard-spoke-a-hub-spoke-${MOLECULE_DISTRO:-debian13}
+          - host: wireguard-spoke-b-hub-spoke-${MOLECULE_DISTRO:-debian13}
+      spokes:
+        # Behind NAT: no listen port, no endpoint; each dials the hub and keeps the mapping open
+        wireguard_listen_port: ""
+        molecule_spoke_allowed:
+          - 10.30.0.1/32
+        wireguard_peers:
+          - host: wireguard-hub-hub-spoke-${MOLECULE_DISTRO:-debian13}
+            persistent_keepalive: 5
+            allowed_ips: "{{ molecule_spoke_allowed }}"
+    host_vars:
+      wireguard-spoke-a-hub-spoke-${MOLECULE_DISTRO:-debian13}:
+        wireguard_addresses:
+          - 10.30.0.2/24
+      wireguard-spoke-b-hub-spoke-${MOLECULE_DISTRO:-debian13}:
+        wireguard_addresses:
+          - 10.30.0.3/24
+verifier:
+  name: ansible
+scenario:
+  name: hub-spoke
+  test_sequence:
+    - dependency
+    - destroy
+    - create
+    - prepare
+    - check
+    - converge
+    - verify
+    - idempotence
+    - side_effect
+    - destroy

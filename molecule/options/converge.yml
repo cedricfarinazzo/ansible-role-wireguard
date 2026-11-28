@@ -1,0 +1,47 @@
+---
+# Two interfaces per node, the role once for each: wg0 on systemd-networkd, wg1 on wg-quick. On wg1 node b only
+# dials out (no port, no endpoint) and no route is added for allowed_ips.
+- name: Converge
+  hosts: nodes
+  vars:
+    molecule_peer_index: "{{ hostvars[molecule_peer].molecule_index }}"
+  tasks:
+    - name: Wg0 on systemd-networkd, MTU, fwmark, keepalive, a preshared key, a routed subnet
+      ansible.builtin.include_role:
+        name: ../../../ansible-role-wireguard
+      vars:
+        wireguard_interface: wg0
+        wireguard_backend: networkd
+        wireguard_addresses:
+          - 10.50.0.{{ molecule_index }}/24
+        wireguard_endpoint: "{{ ansible_facts.default_ipv4.address }}:51820"
+        wireguard_mtu: 1380
+        wireguard_fwmark: 4242
+        wireguard_peers:
+          - host: "{{ molecule_peer }}"
+            persistent_keepalive: 7
+            preshared_key: "{{ molecule_psk }}"
+            allowed_ips:
+              - 10.50.0.{{ molecule_peer_index }}/32
+              - 192.168.6{{ molecule_peer_index }}.0/24
+
+    - name: Wg1 on wg-quick, node b dial-out only, no routes
+      ansible.builtin.include_role:
+        name: ../../../ansible-role-wireguard
+      vars:
+        wireguard_interface: wg1
+        wireguard_backend: wg-quick
+        wireguard_addresses:
+          - 10.51.0.{{ molecule_index }}/24
+          - fd51::{{ molecule_index }}/64
+        wireguard_listen_port: "{{ 51821 if molecule_index | int == 1 else '' }}"
+        wireguard_endpoint: "{{ ansible_facts.default_ipv4.address ~ ':51821' if molecule_index | int == 1 else '' }}"
+        wireguard_mtu: 1300
+        wireguard_route_allowed_ips: false
+        wireguard_peers:
+          - host: "{{ molecule_peer }}"
+            persistent_keepalive: 9
+            allowed_ips:
+              - 10.51.0.{{ molecule_peer_index }}/32
+              - fd51::{{ molecule_peer_index }}/128
+              - 192.168.7{{ molecule_peer_index }}.0/24

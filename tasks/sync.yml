@@ -1,0 +1,13 @@
+---
+# Live apply without recreating the interface: wg syncconf changes only what differs, so the sessions of unchanged
+# peers stay up. It reads the whole runtime config, the private key included: the key is fed from its file on
+# the host, inside the pipe, and never reaches Ansible.
+- name: The running interface gets its peers, port and key
+  ansible.builtin.shell: |
+    set -eu -o pipefail
+    { printf '[Interface]\nPrivateKey = '; cat '{{ __wireguard_key_file }}'; cat; } | wg syncconf '{{ wireguard_interface }}' /dev/stdin
+  args:
+    executable: /bin/bash
+    stdin: "{{ __wireguard_sync }}"
+  changed_when: true
+  no_log: "{{ __wireguard_secret }}"

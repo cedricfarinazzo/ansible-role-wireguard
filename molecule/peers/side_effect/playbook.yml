@@ -1,0 +1,3 @@
+---
+- name: A peer removed and added back on systemd-networkd
+  ansible.builtin.import_playbook: ../../shared/peer_change.yml

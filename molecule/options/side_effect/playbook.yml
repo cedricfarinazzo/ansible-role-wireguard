@@ -1,0 +1,79 @@
+---
+# The preshared key appears nowhere at -vvv --diff; then key rotation: a rerun with wireguard_rotate_key gives
+# every interface a new key, the peers take it in the same run and the tunnels answer again.
+- name: Before the rotation
+  hosts: nodes
+  gather_facts: false
+  tasks:
+    - name: Read the public keys
+      ansible.builtin.shell: wg show wg0 public-key; wg show wg1 public-key
+      register: molecule_before
+      changed_when: false
+
+    - name: Rerun at -vvv --diff
+      ansible.builtin.include_tasks: ../../shared/recap.yml
+      vars:
+        molecule_label: verbose
+        molecule_args:
+          - -vvv
+          - --diff
+        molecule_expect: ok
+
+    - name: Nothing changed, no preshared key in the output
+      ansible.builtin.assert:
+        that:
+          - molecule_run.stdout is not search('changed=[1-9]')
+          - molecule_psk not in molecule_run.stdout
+        fail_msg: "{{ molecule_run.stdout_lines[-6:] }}"
+
+    - name: Rotate every key
+      ansible.builtin.include_tasks: ../../shared/recap.yml
+      vars:
+        molecule_label: key rotation
+        molecule_args:
+          - -e
+          - wireguard_rotate_key=true
+        molecule_expect: ok
+
+    - name: Read the public keys again
+      ansible.builtin.shell: wg show wg0 public-key; wg show wg1 public-key
+      register: molecule_after
+      changed_when: false
+
+    - name: Both keys are new
+      ansible.builtin.assert:
+        that:
+          - molecule_after.stdout_lines[0] != molecule_before.stdout_lines[0]
+          - molecule_after.stdout_lines[1] != molecule_before.stdout_lines[1]
+
+- name: After the rotation
+  hosts: nodes
+  gather_facts: false
+  vars:
+    molecule_peer_index: "{{ hostvars[molecule_peer].molecule_index }}"
+  tasks:
+    - name: Wg0 answers with the new keys
+      ansible.builtin.include_tasks: ../../shared/handshake.yml
+      vars:
+        molecule_targets:
+          - 10.50.0.{{ molecule_peer_index }}
+
+    - name: Wg1 answers with the new keys
+      ansible.builtin.include_tasks: ../../shared/handshake.yml
+      vars:
+        molecule_if: wg1
+        molecule_targets:
+          - 10.51.0.{{ molecule_peer_index }}
+        molecule_peer_count: 1
+
+    - name: A rerun without the flag keeps the keys
+      ansible.builtin.include_tasks: ../../shared/recap.yml
+      vars:
+        molecule_label: no change
+        molecule_args: []
+        molecule_expect: ok
+
+    - name: Nothing changed
+      ansible.builtin.assert:
+        that: molecule_run.stdout is not search('changed=[1-9]')
+        fail_msg: "{{ molecule_run.stdout_lines[-6:] }}"

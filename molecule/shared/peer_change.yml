@@ -1,0 +1,95 @@
+---
+# Playbook: the last member removed from the mesh by a rerun on the others, then added back. The kept tunnel keeps
+# its session (handshake time and transfer counters never reset: the peer was never re-created) and the removed
+# key is gone from `wg show`.
+- name: Before the change
+  hosts: nodes
+  gather_facts: false
+  tasks:
+    - name: The kept tunnel carries traffic
+      ansible.builtin.command: ping -c 2 -W 2 10.20.0.{{ 2 if molecule_index | int == 1 else 1 }}
+      changed_when: false
+      when: molecule_index | int < 3
+
+    - name: Read the public key
+      ansible.builtin.command: wg show wg0 public-key
+      register: molecule_pub
+      changed_when: false
+
+    # Peer lines only: the interface line of a dump holds the private key
+    - name: Read the sessions
+      ansible.builtin.shell: set -o pipefail; wg show wg0 dump | tail -n +2
+      args:
+        executable: /bin/bash
+      register: molecule_before
+      changed_when: false
+
+- name: Peer removed, then added
+  hosts: nodes
+  gather_facts: false
+  vars:
+    molecule_kept: "{{ groups['nodes'][:2] }}"
+    molecule_gone_key: "{{ hostvars[groups['nodes'][2]].molecule_pub.stdout }}"
+  tasks:
+    - name: Rerun without the last member
+      ansible.builtin.include_tasks: recap.yml
+      vars:
+        molecule_label: last member removed
+        molecule_args:
+          - --limit
+          - "{{ molecule_kept | join(',') }}"
+          - -e
+          - "{{ {'molecule_members': molecule_kept} | to_json }}"
+        molecule_expect: ok
+
+    - name: The kept nodes changed
+      ansible.builtin.assert:
+        that: molecule_run.stdout is search('changed=[1-9]')
+        fail_msg: "{{ molecule_run.stdout_lines[-6:] }}"
+
+    - name: Read the sessions after the removal
+      ansible.builtin.shell: set -o pipefail; wg show wg0 dump | tail -n +2
+      args:
+        executable: /bin/bash
+      register: molecule_after
+      changed_when: false
+      when: inventory_hostname in molecule_kept
+
+    - name: The removed peer is gone, the kept session never reset
+      ansible.builtin.assert:
+        that:
+          - molecule_after.stdout_lines | length == 1
+          - molecule_gone_key not in molecule_after.stdout
+          - molecule_new[0] == molecule_other_key
+          - molecule_new[4] | int > 0 and molecule_new[4] | int >= molecule_old[4] | int
+          - molecule_new[5] | int >= molecule_old[5] | int and molecule_new[6] | int >= molecule_old[6] | int
+        fail_msg: "{{ molecule_before.stdout_lines }} -> {{ molecule_after.stdout_lines }}"
+      vars:
+        molecule_other_key: "{{ hostvars[molecule_kept | difference([inventory_hostname]) | first].molecule_pub.stdout }}"
+        molecule_old: "{{ molecule_before.stdout_lines | select('search', molecule_other_key | regex_escape) | first | split('\t') }}"
+        molecule_new: "{{ molecule_after.stdout_lines | first | split('\t') }}"
+      when: inventory_hostname in molecule_kept
+
+    - name: Rerun with the full mesh
+      ansible.builtin.include_tasks: recap.yml
+      vars:
+        molecule_label: last member back
+        molecule_args: []
+        molecule_expect: ok
+
+    - name: Read the peers after the return
+      ansible.builtin.command: wg show wg0 peers
+      register: molecule_back
+      changed_when: false
+
+    - name: Two peers again on every node
+      ansible.builtin.assert:
+        that: molecule_back.stdout_lines | length == 2
+        fail_msg: "{{ molecule_back.stdout_lines }}"
+
+    - name: The full mesh answers
+      ansible.builtin.include_tasks: handshake.yml
+      vars:
+        molecule_targets: >-
+          {{ groups['nodes'] | difference([inventory_hostname]) | map('extract', hostvars, 'molecule_index')
+             | map('regex_replace', '^', '10.20.0.') | list }}

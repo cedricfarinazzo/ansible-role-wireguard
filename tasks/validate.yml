@@ -1,0 +1,134 @@
+---
+# Every input checked before any change; the patterns live in vars/main.yml.
+- name: Settings are sound
+  ansible.builtin.assert:
+    that:
+      - wireguard_state in ['present', 'absent']
+      - wireguard_backend in __wireguard_backends
+      - wireguard_interface is string and wireguard_interface is match(__wireguard_ifname_re)
+      - wireguard_interface not in ['.', '..', 'all', 'default', 'lo']
+      - wireguard_key_dir is string and wireguard_key_dir is match(__wireguard_path_re)
+      - wireguard_key_dir is not search(__wireguard_dotseg_re)
+      - wireguard_networkd_dir is string and wireguard_networkd_dir is match(__wireguard_path_re)
+      - wireguard_networkd_dir is not search(__wireguard_dotseg_re)
+      - wireguard_rotate_key is boolean and wireguard_remove_key is boolean and wireguard_route_allowed_ips is boolean
+      - wireguard_packages is sequence and wireguard_packages is not string and wireguard_packages is not mapping
+      - wireguard_packages | map('string') | reject('match', __wireguard_package_re) | list | length == 0
+    fail_msg: >-
+      wireguard_state present|absent; wireguard_backend {{ __wireguard_backends | join('|') }}; wireguard_interface
+      1-15 characters of A-Za-z0-9_=+.- ({{ wireguard_interface | to_json }}); wireguard_key_dir and wireguard_networkd_dir
+      absolute paths with no . or .. segment; wireguard_rotate_key, wireguard_remove_key, wireguard_route_allowed_ips
+      booleans; wireguard_packages a list of package names
+    quiet: true
+
+- name: Interface settings are sound
+  ansible.builtin.assert:
+    that:
+      - wireguard_addresses is sequence and wireguard_addresses is not string and wireguard_addresses is not mapping
+      - wireguard_addresses | select('string') | list | length == wireguard_addresses | length
+      - wireguard_addresses | reject('match', '^[^/]+/[^/]+\Z') | list | length == 0
+      - __wireguard_ips | reject('match', __wireguard_ipv4_re) | reject('match', __wireguard_ipv6_re) | list | length == 0
+      - wireguard_addresses | map('split', '/') | selectattr('0', 'search', ':') | map(attribute='1')
+        | reject('match', __wireguard_prefix6_re) | list | length == 0
+      - wireguard_addresses | map('split', '/') | rejectattr('0', 'search', ':') | map(attribute='1')
+        | reject('match', __wireguard_prefix4_re) | list | length == 0
+      - __wireguard_ips | map('lower') | unique | length == __wireguard_ips | length
+      - wireguard_listen_port | string == '' or wireguard_listen_port | string is match(__wireguard_port_re)
+      - wireguard_endpoint is string
+      - wireguard_endpoint == '' or (wireguard_endpoint is match(__wireguard_endpoint_re)
+        and wireguard_endpoint | regex_replace('^.*:', '') is match(__wireguard_port_re))
+      - wireguard_mtu | string == '' or (wireguard_mtu | string is match('^[0-9]{3,5}\Z')
+        and wireguard_mtu | int >= 576 and wireguard_mtu | int <= 65535)
+      - wireguard_fwmark | string == '' or (wireguard_fwmark | string is match('^[1-9][0-9]{0,9}\Z')
+        and wireguard_fwmark | int <= 4294967295)
+    fail_msg: >-
+      wireguard_addresses a list of IPv4 or IPv6 addresses with a prefix, no address twice ({{ wireguard_addresses | to_json }});
+      wireguard_listen_port '' or 1-65535; wireguard_endpoint '' or host:port or [IPv6]:port ({{ wireguard_endpoint | to_json }});
+      wireguard_mtu '' or 576-65535; wireguard_fwmark '' or 1-4294967295
+    quiet: true
+  vars:
+    __wireguard_ips: "{{ wireguard_addresses | map('string') | map('split', '/') | map('first') | list }}"
+  when: wireguard_state == 'present'
+
+- name: Peers are a list of mappings
+  ansible.builtin.assert:
+    that:
+      - wireguard_peers is sequence and wireguard_peers is not string and wireguard_peers is not mapping
+      - wireguard_peers | reject('mapping') | list | length == 0
+    fail_msg: wireguard_peers a list of mappings, each with host or public_key
+    quiet: true
+  when: wireguard_state == 'present'
+
+- name: Each peer is valid
+  ansible.builtin.assert:
+    that:
+      - __wireguard_item.keys() | difference(__wireguard_peer_keys) | length == 0
+      - (__wireguard_item.host is defined) != (__wireguard_item.public_key is defined)
+      - __wireguard_item.host is not defined or (__wireguard_item.host is string and __wireguard_item.host is match(__wireguard_label_re))
+      - __wireguard_item.name is not defined or (__wireguard_item.name is string and __wireguard_item.name is match(__wireguard_label_re))
+      - __wireguard_item.public_key is not defined or (__wireguard_item.public_key is string
+        and __wireguard_item.public_key is match(__wireguard_key_re))
+      - __wireguard_item.endpoint is not defined or (__wireguard_item.endpoint is string and (__wireguard_item.endpoint == ''
+        or (__wireguard_item.endpoint is match(__wireguard_endpoint_re)
+        and __wireguard_item.endpoint | regex_replace('^.*:', '') is match(__wireguard_port_re))))
+      - __wireguard_item.allowed_ips is not defined or (__wireguard_item.allowed_ips is sequence
+        and __wireguard_item.allowed_ips is not string and __wireguard_item.allowed_ips is not mapping
+        and __wireguard_allowed | reject('match', '^[^/]+/[^/]+\Z') | list | length == 0
+        and __wireguard_allowed | map('split', '/') | map('first') | reject('match', __wireguard_ipv4_re)
+        | reject('match', __wireguard_ipv6_re) | list | length == 0
+        and __wireguard_allowed | map('split', '/') | selectattr('0', 'search', ':') | map(attribute='1')
+        | reject('match', __wireguard_prefix6_re) | list | length == 0
+        and __wireguard_allowed | map('split', '/') | rejectattr('0', 'search', ':') | map(attribute='1')
+        | reject('match', __wireguard_prefix4_re) | list | length == 0)
+      - __wireguard_item.persistent_keepalive is not defined or (__wireguard_item.persistent_keepalive is integer
+        and __wireguard_item.persistent_keepalive is not boolean and __wireguard_item.persistent_keepalive >= 0
+        and __wireguard_item.persistent_keepalive <= 65535)
+      - __wireguard_item.preshared_key is not defined or (__wireguard_item.preshared_key is string
+        and __wireguard_item.preshared_key is match(__wireguard_key_re))
+    fail_msg: >-
+      wireguard_peers[{{ __wireguard_index }}] ({{ __wireguard_item.host | default(__wireguard_item.name | default('')) | to_json }}):
+      exactly one of host (an inventory hostname) or public_key (44 base64 characters); name a label of A-Za-z0-9_.@:-;
+      endpoint host:port or [IPv6]:port ('' for none); allowed_ips a list of CIDRs; persistent_keepalive 0-65535;
+      preshared_key 44 base64 characters (wg genpsk); known keys: {{ __wireguard_peer_keys | join(', ') }}
+    quiet: true
+  no_log: "{{ __wireguard_secret }}"
+  loop: "{{ wireguard_peers }}"
+  loop_control:
+    loop_var: __wireguard_item
+    index_var: __wireguard_index
+    label: "{{ __wireguard_item.host | default(__wireguard_item.name | default(__wireguard_index)) }}"
+  vars:
+    __wireguard_allowed: "{{ __wireguard_item.allowed_ips | default([]) | map('string') | list }}"
+  when: wireguard_state == 'present'
+
+# An inventory peer's key is a fact its own run sets in this play: it must be a host of the play, not this one
+- name: Inventory peers are hosts of this play
+  ansible.builtin.assert:
+    that:
+      - __wireguard_hosts | unique | length == __wireguard_hosts | length
+      - __wireguard_hosts | difference(groups['all'] + ['localhost']) | length == 0
+      - __wireguard_hosts | difference(ansible_play_hosts_all) | length == 0
+      - inventory_hostname not in __wireguard_hosts
+    fail_msg: >-
+      wireguard_peers hosts {{ __wireguard_hosts | to_json }}: each one once, never this host ({{ inventory_hostname }}), each
+      an inventory host of this play (not in the inventory: {{ __wireguard_hosts | difference(groups['all']) | to_json }};
+      not in the play: {{ __wireguard_hosts | difference(ansible_play_hosts_all) | to_json }})
+    quiet: true
+  vars:
+    __wireguard_hosts: "{{ wireguard_peers | selectattr('host', 'defined') | map(attribute='host') | list }}"
+  when: wireguard_state == 'present'
+
+- name: Explicit peer keys and allowed IPs are unique
+  ansible.builtin.assert:
+    that:
+      - __wireguard_keys | unique | length == __wireguard_keys | length
+      - __wireguard_allowed | map('lower') | unique | length == __wireguard_allowed | length
+    fail_msg: >-
+      wireguard_peers: a public_key is used twice, or one allowed_ips prefix is given to two peers (WireGuard routes a prefix to
+      one peer only)
+    quiet: true
+  no_log: "{{ __wireguard_secret }}"
+  vars:
+    __wireguard_keys: "{{ wireguard_peers | selectattr('public_key', 'defined') | map(attribute='public_key') | list }}"
+    __wireguard_allowed: "{{ wireguard_peers | selectattr('allowed_ips', 'defined') | map(attribute='allowed_ips') | flatten | map('string') | list }}"
+  when: wireguard_state == 'present'

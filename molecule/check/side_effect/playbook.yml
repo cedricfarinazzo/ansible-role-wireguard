@@ -1,0 +1,21 @@
+---
+# Check mode on fresh hosts: no failure, the changes reported (the package, the key, the files, the service).
+- name: Check mode
+  hosts: nodes
+  gather_facts: false
+  tasks:
+    - name: Converge in check mode with --diff
+      ansible.builtin.include_tasks: ../../shared/recap.yml
+      vars:
+        molecule_label: check mode on a fresh host
+        molecule_args:
+          - --check
+          - --diff
+        molecule_expect: ok
+
+    - name: Changes reported, nothing failed
+      ansible.builtin.assert:
+        that:
+          - molecule_run.stdout is not search('changed=0 ')
+          - molecule_run.stdout is search('would install wireguard-tools')
+        fail_msg: "{{ molecule_run.stdout_lines[-10:] }}"

@@ -1,0 +1,11 @@
+---
+# The tunnel converge built still answers after the refused runs.
+- name: Verify
+  hosts: nodes
+  gather_facts: false
+  tasks:
+    - name: The peer answers
+      ansible.builtin.include_tasks: ../../shared/handshake.yml
+      vars:
+        molecule_targets:
+          - 10.40.0.{{ hostvars[groups['nodes'] | difference([inventory_hostname]) | first].molecule_index }}

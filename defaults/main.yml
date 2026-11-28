@@ -1,0 +1,48 @@
+---
+# present: the interface is configured and up; absent: its interface and files are removed (its key only with
+# wireguard_remove_key)
+wireguard_state: present
+
+# networkd: .netdev and .network files for systemd-networkd; wg-quick: /etc/wireguard/<interface>.conf and wg-quick@
+wireguard_backend: networkd
+
+# One interface per role run; include the role again with another name for a second interface
+wireguard_interface: wg0
+
+# Addresses of this host on the interface, with their prefix (IPv4 and IPv6), e.g. 10.20.0.1/24
+wireguard_addresses: []
+
+# UDP port the interface listens on; '' for a random port (a host that only dials out)
+wireguard_listen_port: 51820
+
+# How peers reach this host, host:port or [IPv6]:port; '' when peers never dial it (behind NAT).
+# Inventory peers take it as their endpoint for this host.
+wireguard_endpoint: ""
+
+# Interface MTU; '' keeps the kernel default (1420)
+wireguard_mtu: ""
+
+# Firewall mark set on the interface's outgoing packets, 1-4294967295; '' for none
+wireguard_fwmark: ""
+
+# Routes for each peer's allowed_ips through the interface (networkd RouteTable=main, wg-quick Table=auto)
+wireguard_route_allowed_ips: true
+
+# Peers, each one either an inventory host (host: <inventory_hostname>) or an explicit public_key; see README.md
+wireguard_peers: []
+
+# Where the private key lives: <dir>/<interface>.key, generated on the host, never read by Ansible
+wireguard_key_dir: /etc/wireguard
+
+# true: a new private key on this run (and every run while it stays true)
+wireguard_rotate_key: false
+
+# With wireguard_state absent: true also removes the private key
+wireguard_remove_key: false
+
+# Installed with wireguard_state present; [] installs nothing
+wireguard_packages:
+  - wireguard-tools
+
+# systemd-networkd's configuration directory
+wireguard_networkd_dir: /etc/systemd/network

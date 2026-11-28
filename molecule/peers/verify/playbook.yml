@@ -1,0 +1,8 @@
+---
+# After the changes: the full mesh is back, handshakes on every peer.
+- name: Verify
+  hosts: nodes
+  gather_facts: false
+  tasks:
+    - name: The mesh
+      ansible.builtin.include_tasks: ../../shared/mesh_verify.yml
