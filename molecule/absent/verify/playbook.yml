@@ -1,0 +1,29 @@
+---
+# Nothing left of wg0: no link, no file, no key, wg-quick@wg0 disabled; systemd-networkd still runs (other links
+# may need it).
+- name: Verify
+  hosts: nodes
+  gather_facts: false
+  tasks:
+    - name: Find what is left
+      ansible.builtin.shell: set -o pipefail; ls /etc/wireguard /etc/systemd/network | grep wg0 || true; ip -o link show type wireguard
+      args:
+        executable: /bin/bash
+      register: molecule_left
+      changed_when: false
+
+    - name: Nothing of wg0
+      ansible.builtin.assert:
+        that: molecule_left.stdout == ''
+        fail_msg: "{{ molecule_left.stdout_lines }}"
+
+    - name: Read wg-quick@wg0  # noqa: command-instead-of-module (is-enabled, read only)
+      ansible.builtin.command: systemctl is-enabled wg-quick@wg0.service
+      register: molecule_unit
+      changed_when: false
+      failed_when: molecule_unit.stdout == 'enabled'
+
+    - name: Systemd-networkd still runs on the networkd node  # noqa: command-instead-of-module (is-active, read only)
+      ansible.builtin.command: systemctl is-active systemd-networkd.service
+      changed_when: false
+      when: wireguard_backend == 'networkd'

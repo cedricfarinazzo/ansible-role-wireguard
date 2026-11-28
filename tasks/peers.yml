@@ -1,0 +1,27 @@
+---
+# After every host of the play set its facts (key.yml): each inventory peer has published its key for this interface.
+# A host new in check mode has no key yet: its peers render without it and nothing is written.
+- name: Each inventory peer has a public key
+  ansible.builtin.assert:
+    that:
+      - __wireguard_missing_keys | length == 0 or ansible_check_mode
+    fail_msg: >-
+      wireguard_peers {{ __wireguard_missing_keys | to_json }}: no public key for {{ wireguard_interface }}. Each inventory peer
+      must run this role for {{ wireguard_interface }} in the same play, before this point (not failed, not in a later batch)
+    quiet: true
+  vars:
+    __wireguard_missing_keys: >-
+      {{ __wireguard_peers_resolved | selectattr('host', 'defined') | rejectattr('public_key', 'match', __wireguard_key_re)
+         | map(attribute='host') | list }}
+
+- name: Each peer key appears once and is not this host's
+  ansible.builtin.assert:
+    that:
+      - __wireguard_keys | unique | length == __wireguard_keys | length
+      - wireguard_public_key not in __wireguard_keys
+    fail_msg: >-
+      wireguard_peers: a public key is used by two peers, or a peer has this host's own key (an inventory peer and an explicit
+      entry for the same host)
+    quiet: true
+  vars:
+    __wireguard_keys: "{{ __wireguard_peers_resolved | map(attribute='public_key') | select('match', __wireguard_key_re) | list }}"

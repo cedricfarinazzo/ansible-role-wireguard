@@ -1,0 +1,93 @@
+---
+# The hub has no endpoint for the spokes and learns them from their keepalives; the spokes dial out from a random
+# port. Spoke to spoke is refused (no peer for the address: ENOKEY), and the hub drops a packet whose source a
+# spoke's allowed_ips do not hold.
+- name: The nodes' addresses
+  hosts: nodes
+  gather_facts: true
+  gather_subset:
+    - network
+
+- name: Verify the spokes
+  hosts: spokes
+  gather_facts: false
+  tasks:
+    - name: Read the spoke's port, endpoint and keepalive
+      ansible.builtin.shell: set -o pipefail; wg show wg0 listen-port; wg show wg0 endpoints | cut -f2; wg show wg0 persistent-keepalive | cut -f2
+      args:
+        executable: /bin/bash
+      register: molecule_spoke
+      changed_when: false
+
+    - name: A random port, the hub's endpoint, keepalive 5
+      ansible.builtin.assert:
+        that:
+          - molecule_spoke.stdout_lines[0] != '51820'
+          - molecule_spoke.stdout_lines[1] == hostvars[groups['hub'][0]].ansible_facts.default_ipv4.address ~ ':51820'
+          - molecule_spoke.stdout_lines[2] == '5'
+        fail_msg: "{{ molecule_spoke.stdout_lines }}"
+
+- name: Verify the hub
+  hosts: hub
+  gather_facts: false
+  tasks:
+    - name: The hub's file has no endpoint
+      ansible.builtin.command: grep -c '^Endpoint=' /etc/systemd/network/50-wg0.netdev
+      register: molecule_ep
+      changed_when: false
+      failed_when: molecule_ep.stdout != '0'
+
+    # The spokes' keepalives alone bring the handshakes: the hub never dials
+    - name: Both spokes have a handshake with the hub
+      ansible.builtin.command: wg show wg0 latest-handshakes
+      register: molecule_hs
+      changed_when: false
+      until: molecule_hs.stdout_lines | map('split') | map('last') | map('int') | select('>', 0) | list | length == 2
+      retries: 30
+      delay: 1
+
+    - name: Read the endpoints the hub learned
+      ansible.builtin.command: wg show wg0 endpoints
+      register: molecule_learned
+      changed_when: false
+
+    - name: The hub learned both spokes' addresses
+      ansible.builtin.assert:
+        that: molecule_learned.stdout is not search('\(none\)')
+        fail_msg: "{{ molecule_learned.stdout_lines }}"
+
+- name: Verify the traffic
+  hosts: spokes
+  gather_facts: false
+  tasks:
+    - name: The spoke reaches the hub
+      ansible.builtin.command: ping -c 1 -W 2 10.30.0.1
+      changed_when: false
+
+    - name: Ping the other spoke
+      ansible.builtin.command: ping -c 1 -W 2 {{ '10.30.0.3' if inventory_hostname is search('spoke-a') else '10.30.0.2' }}
+      register: molecule_other
+      changed_when: false
+      failed_when: molecule_other.rc == 0
+
+    - name: No peer holds the other spoke's address
+      ansible.builtin.assert:
+        that: (molecule_other.stdout ~ molecule_other.stderr) is search('Required key not available')
+        fail_msg: "{{ molecule_other.stderr }}"
+
+    - name: An address outside the spoke's allowed_ips on its own interface
+      ansible.builtin.command: ip addr add 10.30.0.50/32 dev wg0
+      changed_when: true
+      when: inventory_hostname is search('spoke-a')
+
+    - name: Ping the hub from it
+      ansible.builtin.command: ping -c 2 -W 2 -I 10.30.0.50 10.30.0.1
+      register: molecule_spoof
+      changed_when: false
+      failed_when: molecule_spoof.rc == 0
+      when: inventory_hostname is search('spoke-a')
+
+    - name: The address is removed
+      ansible.builtin.command: ip addr del 10.30.0.50/32 dev wg0
+      changed_when: true
+      when: inventory_hostname is search('spoke-a')

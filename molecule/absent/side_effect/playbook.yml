@@ -1,0 +1,63 @@
+---
+# Absent on both backends: interface, files and service gone, the key kept; a rerun changes nothing; then the
+# key removed on request.
+- name: Absent
+  hosts: nodes
+  gather_facts: false
+  tasks:
+    - name: Set absent
+      ansible.builtin.include_tasks: ../../shared/recap.yml
+      vars:
+        molecule_label: absent
+        molecule_args:
+          - -e
+          - wireguard_state=absent
+        molecule_expect: ok
+
+    - name: Both nodes changed
+      ansible.builtin.assert:
+        that: molecule_run.stdout is not search('changed=0 ')
+        fail_msg: "{{ molecule_run.stdout_lines[-6:] }}"
+
+    - name: Read the files
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      register: molecule_files
+      loop:
+        - /etc/wireguard/wg0.conf
+        - /etc/systemd/network/50-wg0.netdev
+        - /etc/systemd/network/50-wg0.network
+        - /etc/wireguard/wg0.key
+
+    - name: The interface files are gone, the key is kept
+      ansible.builtin.assert:
+        that: molecule_files.results | map(attribute='stat.exists') | list == [false, false, false, true]
+
+    - name: The link is gone
+      ansible.builtin.command: ip link show dev wg0
+      register: molecule_link
+      changed_when: false
+      failed_when: molecule_link.rc == 0
+
+    - name: Absent again
+      ansible.builtin.include_tasks: ../../shared/recap.yml
+      vars:
+        molecule_label: absent again
+        molecule_args:
+          - -e
+          - wireguard_state=absent
+        molecule_expect: ok
+
+    - name: The absent rerun changes nothing
+      ansible.builtin.assert:
+        that: molecule_run.stdout is not search('changed=[1-9]')
+        fail_msg: "{{ molecule_run.stdout_lines[-6:] }}"
+
+    - name: Absent with the key
+      ansible.builtin.include_tasks: ../../shared/recap.yml
+      vars:
+        molecule_label: absent, key removed
+        molecule_args:
+          - -e
+          - '{"wireguard_state": "absent", "wireguard_remove_key": true}'
+        molecule_expect: ok

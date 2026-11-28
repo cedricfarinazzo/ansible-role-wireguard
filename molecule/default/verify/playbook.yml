@@ -1,0 +1,35 @@
+---
+# The mesh on systemd-networkd: handshakes and pings over IPv4 and IPv6, key modes, the key in no rendered file;
+# .netdev and .network 0640 root:systemd-network, the kernel's default MTU, the listen port.
+- name: Verify
+  hosts: nodes
+  gather_facts: false
+  tasks:
+    - name: The mesh
+      ansible.builtin.include_tasks: ../../shared/mesh_verify.yml
+
+    - name: Read the networkd files
+      ansible.builtin.stat:
+        path: /etc/systemd/network/50-wg0.{{ item }}
+      register: molecule_files
+      loop:
+        - netdev
+        - network
+
+    - name: Both files 0640 root:systemd-network
+      ansible.builtin.assert:
+        that:
+          - molecule_files.results | map(attribute='stat.mode') | unique | list == ['0640']
+          - molecule_files.results | map(attribute='stat.gr_name') | unique | list == ['systemd-network']
+
+    - name: Read the link and the port
+      ansible.builtin.shell: set -o pipefail; ip -o link show dev wg0 | grep -o 'mtu [0-9]*'; wg show wg0 listen-port
+      args:
+        executable: /bin/bash
+      register: molecule_link
+      changed_when: false
+
+    - name: The default MTU and port 51820
+      ansible.builtin.assert:
+        that: molecule_link.stdout_lines == ['mtu 1420', '51820']
+        fail_msg: "{{ molecule_link.stdout_lines }}"

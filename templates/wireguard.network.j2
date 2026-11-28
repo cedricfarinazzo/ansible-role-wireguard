@@ -1,0 +1,13 @@
+# {{ ansible_managed }}
+[Match]
+Name={{ wireguard_interface }}
+
+{% if wireguard_mtu | string | length > 0 %}
+[Link]
+MTUBytes={{ wireguard_mtu }}
+
+{% endif %}
+[Network]
+{% for a in wireguard_addresses %}
+Address={{ a }}
+{% endfor %}

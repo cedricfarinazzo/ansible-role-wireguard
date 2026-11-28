@@ -1,0 +1,23 @@
+---
+# Tasks: each address of molecule_targets answers a ping through molecule_if (default wg0), then every peer of the
+# interface has a handshake (wg show latest-handshakes non-zero).
+- name: Ping each peer through the tunnel
+  ansible.builtin.command: ping -c 1 -W 2 -I {{ molecule_if | default('wg0') }} {{ item }}
+  register: molecule_ping
+  changed_when: false
+  until: molecule_ping.rc == 0
+  retries: 10
+  delay: 1
+  loop: "{{ molecule_targets }}"
+
+- name: Read the latest handshakes
+  ansible.builtin.command: wg show {{ molecule_if | default('wg0') }} latest-handshakes
+  register: molecule_hs
+  changed_when: false
+
+- name: Every peer has a handshake
+  ansible.builtin.assert:
+    that:
+      - molecule_hs.stdout_lines | length == molecule_peer_count | default(molecule_targets | length) | int
+      - molecule_hs.stdout_lines | map('split') | map('last') | map('int') | select('==', 0) | list | length == 0
+    fail_msg: "{{ molecule_hs.stdout_lines }}"

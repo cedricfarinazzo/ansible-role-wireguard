@@ -1,0 +1,28 @@
+---
+# The mesh on wg-quick: handshakes and pings over IPv4 and IPv6, key modes, the key in no rendered file; the file
+# root 0600, wg-quick@wg0 enabled and active, no networkd file.
+- name: Verify
+  hosts: nodes
+  gather_facts: false
+  tasks:
+    - name: The mesh
+      ansible.builtin.include_tasks: ../../shared/mesh_verify.yml
+
+    - name: Read the wg-quick file and the networkd one
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      register: molecule_files
+      loop:
+        - /etc/wireguard/wg0.conf
+        - /etc/systemd/network/50-wg0.netdev
+
+    - name: The wg-quick file root 0600, no networkd file
+      ansible.builtin.assert:
+        that:
+          - molecule_files.results[0].stat.mode == '0600'
+          - molecule_files.results[0].stat.pw_name == 'root'
+          - not molecule_files.results[1].stat.exists
+
+    - name: Wg-quick@wg0 is enabled  # noqa: command-instead-of-module (is-enabled, read only)
+      ansible.builtin.command: systemctl is-enabled wg-quick@wg0.service
+      changed_when: false

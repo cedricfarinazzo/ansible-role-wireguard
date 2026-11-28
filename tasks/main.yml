@@ -1,0 +1,27 @@
+---
+- name: Validate inputs
+  ansible.builtin.import_tasks: validate.yml
+
+- name: WireGuard interface
+  when: wireguard_state == 'present'
+  block:
+    - name: Packages
+      ansible.builtin.include_tasks: install.yml
+
+    - name: Private key and facts
+      ansible.builtin.include_tasks: key.yml
+
+    - name: Peers
+      ansible.builtin.include_tasks: peers.yml
+
+    - name: Systemd-networkd interface
+      ansible.builtin.include_tasks: networkd.yml
+      when: wireguard_backend == 'networkd'
+
+    - name: Wg-quick interface
+      ansible.builtin.include_tasks: wg_quick.yml
+      when: wireguard_backend == 'wg-quick'
+
+- name: Remove the interface
+  ansible.builtin.include_tasks: absent.yml
+  when: wireguard_state == 'absent'

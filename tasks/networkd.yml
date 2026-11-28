@@ -1,0 +1,65 @@
+---
+# .netdev: the device, key file, port and peers; .network: addresses and MTU. Group systemd-network, 0640: a
+# preshared key may sit in the .netdev, and networkd reads both files as that group.
+- name: Read whether the interface exists
+  ansible.builtin.command: ip link show dev {{ wireguard_interface }}
+  register: __wireguard_link_before
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: The netdev file is rendered
+  ansible.builtin.template:
+    src: wireguard.netdev.j2
+    dest: "{{ __wireguard_netdev }}"
+    owner: root
+    group: systemd-network
+    mode: "0640"
+  register: __wireguard_netdev_file
+  no_log: "{{ __wireguard_secret }}"
+
+- name: The network file is rendered
+  ansible.builtin.template:
+    src: wireguard.network.j2
+    dest: "{{ __wireguard_network }}"
+    owner: root
+    group: systemd-network
+    mode: "0640"
+  register: __wireguard_network_file
+
+- name: Systemd-networkd runs and starts at boot
+  ansible.builtin.systemd_service:
+    name: systemd-networkd.service
+    state: started
+    enabled: true
+
+- name: The runtime is updated
+  when: not ansible_check_mode
+  block:
+    # networkd 257+ replaces every peer when it reloads a changed .netdev, which resets all sessions: on a running
+    # link a peer change goes through wg syncconf only, and networkd reads the file at its next start
+    - name: Systemd-networkd reloads its files
+      ansible.builtin.command: networkctl reload
+      changed_when: true
+      when: >-
+        __wireguard_network_file is changed
+        or (__wireguard_netdev_file is changed and __wireguard_link_before.rc != 0)
+
+    - name: Wait for the interface
+      ansible.builtin.command: ip link show dev {{ wireguard_interface }}
+      register: __wireguard_link
+      changed_when: false
+      until: __wireguard_link.rc == 0
+      retries: 30
+      delay: 1
+
+    - name: The interface takes its new addresses and MTU
+      ansible.builtin.command: networkctl reconfigure {{ wireguard_interface }}
+      changed_when: true
+      when: __wireguard_network_file is changed and __wireguard_link_before.rc == 0
+
+    - name: Peers, port and key applied live
+      ansible.builtin.include_tasks: sync.yml
+      when:
+        - __wireguard_link_before.rc == 0
+        - __wireguard_netdev_file is changed or __wireguard_genkey is changed

@@ -1,0 +1,60 @@
+---
+# The private key is generated on the host and never leaves it: no task reads it into Ansible. The public key is
+# derived on the host and published as facts for the peers' runs.
+- name: The key directory exists
+  ansible.builtin.file:
+    path: "{{ wireguard_key_dir }}"
+    state: directory
+    owner: root
+    group: "{{ __wireguard_key_dir_group }}"
+    mode: "{{ __wireguard_key_dir_mode }}"
+
+- name: Read the private key file
+  ansible.builtin.stat:
+    path: "{{ __wireguard_key_file }}"
+    get_checksum: false
+  register: __wireguard_key_stat
+
+# umask 077 before the file exists, then an atomic rename: the key is never readable by others, even briefly
+- name: A private key is generated on the host
+  ansible.builtin.shell: |
+    set -eu
+    umask 077
+    wg genkey > '{{ __wireguard_key_file }}.new'
+    mv -f '{{ __wireguard_key_file }}.new' '{{ __wireguard_key_file }}'
+  args:
+    executable: /bin/sh
+    # In check mode: reported as a change instead of skipped
+    creates: "{{ omit if wireguard_rotate_key else __wireguard_key_file }}"
+  register: __wireguard_genkey
+  changed_when: true
+  no_log: true
+  when: wireguard_rotate_key or not __wireguard_key_stat.stat.exists
+
+- name: The private key file is readable by its backend only
+  ansible.builtin.file:
+    path: "{{ __wireguard_key_file }}"
+    owner: root
+    group: "{{ __wireguard_key_group }}"
+    mode: "{{ __wireguard_key_mode }}"
+  when: __wireguard_key_stat.stat.exists or not ansible_check_mode
+
+- name: Derive the public key
+  ansible.builtin.shell: wg pubkey < '{{ __wireguard_key_file }}'
+  args:
+    executable: /bin/sh
+  register: __wireguard_pubkey
+  changed_when: false
+  check_mode: false
+  when: __wireguard_tools and (__wireguard_key_stat.stat.exists or not ansible_check_mode)
+
+- name: The public key and addresses are facts
+  ansible.builtin.set_fact:
+    wireguard_public_key: "{{ __wireguard_public_key }}"
+    wireguard_info: >-
+      {{ wireguard_info | default({}) | combine({wireguard_interface: {
+           'public_key': __wireguard_public_key, 'addresses': wireguard_addresses,
+           'host_prefixes': __wireguard_host_prefixes, 'endpoint': wireguard_endpoint,
+           'listen_port': wireguard_listen_port}}) }}
+  vars:
+    __wireguard_public_key: "{{ __wireguard_pubkey.stdout | default('') | trim }}"

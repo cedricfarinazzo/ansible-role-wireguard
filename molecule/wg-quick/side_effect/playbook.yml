@@ -1,0 +1,20 @@
+---
+# A rerun changes nothing and keeps the key, then a peer removed and added back live on wg-quick.
+- name: Rerun
+  hosts: nodes
+  gather_facts: false
+  tasks:
+    - name: Rerun with no change
+      ansible.builtin.include_tasks: ../../shared/recap.yml
+      vars:
+        molecule_label: no change
+        molecule_args: []
+        molecule_expect: ok
+
+    - name: Nothing changed
+      ansible.builtin.assert:
+        that: molecule_run.stdout is not search('changed=[1-9]')
+        fail_msg: "{{ molecule_run.stdout_lines[-6:] }}"
+
+- name: A peer removed and added back on wg-quick
+  ansible.builtin.import_playbook: ../../shared/peer_change.yml

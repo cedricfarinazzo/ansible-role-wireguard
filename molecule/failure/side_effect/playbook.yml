@@ -1,0 +1,88 @@
+---
+# Each bad run fails with a message naming the input and changes nothing: the files stay as converge left them.
+- name: Before the failure cases
+  hosts: nodes
+  gather_facts: false
+  tasks:
+    - name: Read the files
+      ansible.builtin.shell: >-
+        set -o pipefail; ls -la --time-style=full-iso /etc/wireguard /etc/systemd/network;
+        find /etc/wireguard /etc/systemd/network -type f -exec sha256sum {} +
+      args:
+        executable: /bin/bash
+      register: molecule_before
+      changed_when: false
+
+- name: Failure cases
+  hosts: nodes
+  gather_facts: false
+  vars:
+    molecule_cases:
+      - label: an interface name with an embedded newline
+        vars: {wireguard_interface: "wg0\nKind=x"}
+        message: 'wireguard_interface 1-15 characters'
+      - label: an address with a trailing newline
+        vars: {wireguard_addresses: ["10.40.0.9/24\n"]}
+        message: 'wireguard_addresses a list'
+      - label: an endpoint with an embedded newline
+        vars: {wireguard_endpoint: "198.51.100.1\nPostUp=x:51820"}
+        message: 'wireguard_endpoint'
+      - label: a public key with a trailing newline
+        vars: {wireguard_peers: [{public_key: "dGhpcyBpcyBhIHRlc3Qga2V5IGZvciB3aXJlZ3VhcmQ=\n"}]}
+        message: 'wireguard_peers\[0\]'
+      - label: a bad CIDR
+        vars: {wireguard_peers: [{public_key: "dGhpcyBpcyBhIHRlc3Qga2V5IGZvciB3aXJlZ3VhcmQ=", allowed_ips: ["10.40.0.0/40"]}]}
+        message: 'wireguard_peers\[0\]'
+      - label: a duplicate address
+        vars: {wireguard_addresses: ["10.40.0.9/24", "10.40.0.9/32"]}
+        message: 'no address twice'
+      - label: an unknown inventory peer
+        vars: {wireguard_peers: [{host: nowhere}]}
+        message: 'not in the inventory: \["nowhere"\]'
+      - label: a peer missing its key (it failed before publishing it)
+        vars: {molecule_break_b: true}
+        message: 'no public key for wg0'
+  tasks:
+    - name: Run each bad input
+      ansible.builtin.command:
+        argv: "{{ [lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') ~ '/../shared/run.sh', '-e', item.vars | to_json] }}"
+      register: molecule_bad
+      changed_when: false
+      failed_when: >-
+        molecule_bad.rc == 0 or molecule_bad.stdout is not search(item.message)
+        or molecule_bad.stdout is search('changed=[1-9]')
+      delegate_to: localhost
+      run_once: true
+      loop: "{{ molecule_cases }}"
+      loop_control:
+        label: "{{ item.label }}"
+
+    - name: A peer outside the play
+      ansible.builtin.include_tasks: ../../shared/recap.yml
+      vars:
+        molecule_label: peer not in the play
+        molecule_args:
+          - --limit
+          - "{{ groups['nodes'][0] }}"
+        molecule_expect: fail
+
+    - name: Refused, naming the peer
+      ansible.builtin.assert:
+        that:
+          - molecule_run.stdout is search('not in the play. \["' ~ groups['nodes'][1])
+          - molecule_run.stdout is not search('changed=[1-9]')
+        fail_msg: "{{ molecule_run.stdout_lines[-12:] }}"
+
+    - name: Read the files again
+      ansible.builtin.shell: >-
+        set -o pipefail; ls -la --time-style=full-iso /etc/wireguard /etc/systemd/network;
+        find /etc/wireguard /etc/systemd/network -type f -exec sha256sum {} +
+      args:
+        executable: /bin/bash
+      register: molecule_after
+      changed_when: false
+
+    - name: Nothing changed by the refused runs
+      ansible.builtin.assert:
+        that: molecule_after.stdout == molecule_before.stdout
+        fail_msg: "{{ molecule_after.stdout_lines }}"

@@ -1,0 +1,73 @@
+---
+# Reruns: the key kept and nothing changed; check mode changes nothing; at -vvv --diff the private key appears
+# nowhere in the output; the facts match the interface.
+- name: Before the reruns
+  hosts: nodes
+  gather_facts: false
+  tasks:
+    - name: Read the public key
+      ansible.builtin.command: wg show wg0 public-key
+      register: molecule_before
+      changed_when: false
+
+- name: Reruns
+  hosts: nodes
+  gather_facts: false
+  tasks:
+    - name: Rerun with no change
+      ansible.builtin.include_tasks: ../../shared/recap.yml
+      vars:
+        molecule_label: no change
+        molecule_args: []
+        molecule_expect: ok
+
+    - name: Nothing changed
+      ansible.builtin.assert:
+        that: molecule_run.stdout is search('changed=0 ') and molecule_run.stdout is not search('changed=[1-9]')
+        fail_msg: "{{ molecule_run.stdout_lines[-6:] }}"
+
+    - name: Check mode on the converged nodes
+      ansible.builtin.include_tasks: ../../shared/recap.yml
+      vars:
+        molecule_label: check mode
+        molecule_args:
+          - --check
+        molecule_expect: ok
+
+    - name: Check mode changes nothing
+      ansible.builtin.assert:
+        that: molecule_run.stdout is not search('changed=[1-9]')
+        fail_msg: "{{ molecule_run.stdout_lines[-6:] }}"
+
+    - name: Rerun at -vvv --diff
+      ansible.builtin.include_tasks: ../../shared/recap.yml
+      vars:
+        molecule_label: verbose
+        molecule_args:
+          - -vvv
+          - --diff
+        molecule_expect: ok
+
+    - name: Read the private keys
+      ansible.builtin.slurp:
+        path: /etc/wireguard/wg0.key
+      register: molecule_private
+      no_log: true
+
+    - name: No private key in the output
+      ansible.builtin.assert:
+        that: molecule_run.stdout is not search(molecule_private.content | b64decode | trim | regex_escape)
+        fail_msg: a private key appears in the output of the verbose run
+      no_log: true
+
+    - name: Read the public key again
+      ansible.builtin.command: wg show wg0 public-key
+      register: molecule_after
+      changed_when: false
+
+    - name: The key is kept
+      ansible.builtin.assert:
+        that: molecule_after.stdout == molecule_before.stdout
+
+- name: Facts
+  ansible.builtin.import_playbook: ../../shared/facts.yml

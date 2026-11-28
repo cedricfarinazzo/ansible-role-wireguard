@@ -1,0 +1,98 @@
+---
+# Every pattern ends in \Z (a $ lets a trailing newline through) and its classes hold no control character:
+# each value lands in a unit or config file line, where a newline would add a directive.
+__wireguard_ifname_re: '^[A-Za-z0-9_][A-Za-z0-9_=+.-]{0,14}\Z'
+__wireguard_ipv4_re: '^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\Z'
+__wireguard_ipv6_re: '^[0-9A-Fa-f:]*:[0-9A-Fa-f:]*\Z'
+__wireguard_prefix4_re: '^(3[0-2]|[12]?[0-9])\Z'
+__wireguard_prefix6_re: '^(12[0-8]|1[01][0-9]|[1-9]?[0-9])\Z'
+__wireguard_host_re: '^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?\Z'
+__wireguard_port_re: '^([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])\Z'
+__wireguard_endpoint_re: '^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+):([0-9]{1,5})\Z'
+__wireguard_key_re: '^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=\Z'
+__wireguard_label_re: '^[A-Za-z0-9_][A-Za-z0-9_.@:-]{0,62}\Z'
+__wireguard_path_re: '^/[A-Za-z0-9_.+-]+(/[A-Za-z0-9_.+-]+)*\Z'
+__wireguard_dotseg_re: '(^|/)\.\.?(/|\Z)'
+__wireguard_package_re: '^[a-z0-9][a-z0-9.+-]+\Z'
+
+__wireguard_backends:
+  - networkd
+  - wg-quick
+__wireguard_peer_keys:
+  - host
+  - name
+  - public_key
+  - endpoint
+  - allowed_ips
+  - persistent_keepalive
+  - preshared_key
+
+__wireguard_key_file: "{{ wireguard_key_dir }}/{{ wireguard_interface }}.key"
+# systemd-networkd reads the key itself (PrivateKeyFile=): group systemd-network; wg-quick runs as root
+__wireguard_key_group: "{{ 'systemd-network' if wireguard_backend == 'networkd' else 'root' }}"
+__wireguard_key_mode: "{{ '0640' if wireguard_backend == 'networkd' else '0600' }}"
+# The directory is the same for both backends, so two interfaces on different backends never flip it; each file
+# inside keeps its own mode
+__wireguard_key_dir_group: systemd-network
+__wireguard_key_dir_mode: "0750"
+__wireguard_netdev: "{{ wireguard_networkd_dir }}/50-{{ wireguard_interface }}.netdev"
+__wireguard_network: "{{ wireguard_networkd_dir }}/50-{{ wireguard_interface }}.network"
+__wireguard_quick_conf: /etc/wireguard/{{ wireguard_interface }}.conf
+
+# A secret (a preshared key) in any peer: every task that holds peers is no_log
+__wireguard_secret: "{{ wireguard_peers | select('mapping') | selectattr('preshared_key', 'defined') | list | length > 0 }}"
+
+# The host's own addresses as host prefixes: what an inventory peer allows for it by default
+__wireguard_host_prefixes: >-
+  {%- set out = [] -%}{%- for a in wireguard_addresses -%}{%- set ip = a | string | split('/') | first -%}{%-
+  set _ = out.append(ip ~ ('/128' if ':' in ip else '/32')) -%}{%- endfor -%}{{ out }}
+
+# The peers as the files render them: an inventory peer takes its key, endpoint and host prefixes from the facts
+# the role set on that host for this interface (wireguard_info); its own entry keys win
+__wireguard_peers_resolved: >-
+  {%- set out = [] -%}{%- for p in wireguard_peers -%}{%- if p.host is defined -%}{%-
+  set i = (hostvars[p.host].wireguard_info | default({}))[wireguard_interface] | default({}) -%}{%-
+  set _ = out.append({'name': p.name | default(p.host), 'host': p.host, 'public_key': i.public_key | default(''),
+  'endpoint': p.endpoint if p.endpoint is defined else i.endpoint | default(''),
+  'allowed_ips': p.allowed_ips if p.allowed_ips is defined else i.host_prefixes | default([]),
+  'persistent_keepalive': p.persistent_keepalive | default(0), 'preshared_key': p.preshared_key | default('')}) -%}{%-
+  else -%}{%- set _ = out.append({'name': p.name | default(''), 'public_key': p.public_key,
+  'endpoint': p.endpoint | default(''), 'allowed_ips': p.allowed_ips | default([]),
+  'persistent_keepalive': p.persistent_keepalive | default(0), 'preshared_key': p.preshared_key | default('')}) -%}{%-
+  endif -%}{%- endfor -%}{{ out }}
+
+# What wg syncconf reads after [Interface] and the PrivateKey line (fed from the key file on the host): the
+# runtime part of the configuration, the same for both backends
+__wireguard_sync: |
+  {% if wireguard_listen_port | string | length > 0 %}
+  ListenPort = {{ wireguard_listen_port }}
+  {% endif %}
+  {% if wireguard_fwmark | string | length > 0 %}
+  FwMark = {{ wireguard_fwmark }}
+  {% endif %}
+  {% for p in __wireguard_peers_resolved %}
+
+  [Peer]
+  PublicKey = {{ p.public_key }}
+  {% if p.preshared_key | length > 0 %}
+  PresharedKey = {{ p.preshared_key }}
+  {% endif %}
+  {% if p.allowed_ips | length > 0 %}
+  AllowedIPs = {{ p.allowed_ips | join(', ') }}
+  {% endif %}
+  {% if p.endpoint | length > 0 %}
+  Endpoint = {{ p.endpoint }}
+  {% endif %}
+  {% if p.persistent_keepalive | int > 0 %}
+  PersistentKeepalive = {{ p.persistent_keepalive }}
+  {% endif %}
+  {% endfor %}
+
+# wg-quick settings wg syncconf cannot change: a new value restarts wg-quick@ (the interface is recreated)
+__wireguard_quick_iface_hash: >-
+  {{ [wireguard_addresses, wireguard_mtu | string, wireguard_route_allowed_ips, __wireguard_key_file] | to_json | hash('sha1') }}
+
+# Packages dpkg does not list as installed (install.yml)
+__wireguard_installed: >-
+  {{ __wireguard_dpkg.stdout_lines | default([]) | select('match', '^[^ ]+ installed\Z') | map('split') | map('first') | list }}
+__wireguard_missing: "{{ wireguard_packages | difference(__wireguard_installed) }}"

@@ -1,0 +1,64 @@
+---
+# Both backends' files for this interface are removed, whichever one wrote them; packages stay.
+- name: Read the wg-quick file
+  ansible.builtin.stat:
+    path: "{{ __wireguard_quick_conf }}"
+    get_checksum: false
+  register: __wireguard_quick_stat
+
+- name: Wg-quick stops and no longer starts the interface
+  ansible.builtin.systemd_service:
+    name: wg-quick@{{ wireguard_interface }}.service
+    state: stopped
+    enabled: false
+  when: __wireguard_quick_stat.stat.exists
+
+- name: The interface files are removed
+  ansible.builtin.file:
+    path: "{{ __wireguard_item }}"
+    state: absent
+  loop:
+    - "{{ __wireguard_quick_conf }}"
+    - "{{ __wireguard_netdev }}"
+    - "{{ __wireguard_network }}"
+  loop_control:
+    loop_var: __wireguard_item
+  register: __wireguard_removed
+
+- name: Read the interface
+  ansible.builtin.command: ip -o link show dev {{ wireguard_interface }} type wireguard
+  register: __wireguard_link
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# networkd never deletes a device whose .netdev is gone
+- name: The interface is deleted
+  ansible.builtin.command: ip link delete dev {{ wireguard_interface }}
+  changed_when: true
+  when: __wireguard_link.rc == 0 and __wireguard_link.stdout | length > 0
+
+- name: Read whether systemd-networkd runs  # noqa: command-instead-of-module (is-active of a unit that may not exist)
+  ansible.builtin.command: systemctl is-active --quiet systemd-networkd.service
+  register: __wireguard_networkd_active
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Systemd-networkd forgets the removed files
+  ansible.builtin.command: networkctl reload
+  changed_when: true
+  when:
+    - __wireguard_networkd_active.rc == 0
+    - __wireguard_removed.results[1:] | selectattr('changed') | list | length > 0
+
+- name: The private key is removed
+  ansible.builtin.file:
+    path: "{{ __wireguard_key_file }}"
+    state: absent
+  when: wireguard_remove_key
+
+- name: The interface is gone from the facts
+  ansible.builtin.set_fact:
+    wireguard_public_key: ""
+    wireguard_info: "{{ wireguard_info | default({}) | dict2items | rejectattr('key', 'equalto', wireguard_interface) | items2dict }}"

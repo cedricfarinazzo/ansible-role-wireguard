@@ -1,0 +1,44 @@
+---
+# Live apply without recreating the interface: wg syncconf changes only what differs, so the sessions of unchanged
+# peers stay up. It reads the whole runtime config, the private key included: the key is fed from its file on
+# the host, inside the pipe, and never reaches Ansible.
+- name: Read the allowed IPs before the change
+  ansible.builtin.command: wg show {{ wireguard_interface }} allowed-ips
+  register: __wireguard_old_allowed
+  changed_when: false
+
+- name: The running interface gets its peers, port and key
+  ansible.builtin.shell: |
+    set -eu -o pipefail
+    { printf '[Interface]\nPrivateKey = '; cat '{{ __wireguard_key_file }}'; cat; } | wg syncconf '{{ wireguard_interface }}' /dev/stdin
+  args:
+    executable: /bin/bash
+    stdin: "{{ __wireguard_sync }}"
+  changed_when: true
+  no_log: "{{ __wireguard_secret }}"
+
+# wg syncconf leaves routes alone, and neither backend re-reads allowed_ips for routes before its next start:
+# a route for each new prefix, none for a prefix the old peers had and the new ones do not (default routes stay
+# the backend's business)
+- name: Routes follow the allowed IPs
+  ansible.builtin.shell:
+    cmd: |
+      set -u
+      for p in {{ __wireguard_route_add | join(' ') }}; do ip route replace "$p" dev '{{ wireguard_interface }}'; done
+      # Never a kernel route (the prefix of an address): only routes a backend or this task added
+      for p in {{ __wireguard_route_del | join(' ') }}; do
+        for proto in boot static; do ip route del "$p" dev '{{ wireguard_interface }}' proto $proto 2>/dev/null || true; done
+      done
+    executable: /bin/bash
+  changed_when: true
+  when:
+    - wireguard_route_allowed_ips
+    - __wireguard_route_add | length > 0 or __wireguard_route_del | length > 0
+  vars:
+    # `wg show allowed-ips`: one line per peer, its key then its prefixes or (none)
+    __wireguard_old_prefixes: >-
+      {%- set o = [] -%}{%- for l in __wireguard_old_allowed.stdout_lines -%}{%- set _ = o.extend(l.split()[1:]) -%}{%-
+      endfor -%}{{ o | reject('equalto', '(none)') | list }}
+    __wireguard_new_prefixes: "{{ __wireguard_peers_resolved | map(attribute='allowed_ips') | flatten | list }}"
+    __wireguard_route_add: "{{ __wireguard_new_prefixes | reject('search', '/0\\Z') | list }}"
+    __wireguard_route_del: "{{ __wireguard_old_prefixes | difference(__wireguard_new_prefixes) | reject('search', '/0\\Z') | list }}"

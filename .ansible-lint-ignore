@@ -1,0 +1,4 @@
+# Molecule playbooks name the role under test by its path
+molecule/shared/converge.yml role-name[path]
+molecule/shared/facts.yml role-name[path]
+molecule/options/converge.yml role-name[path]

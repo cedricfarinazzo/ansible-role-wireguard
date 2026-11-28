@@ -1,0 +1,51 @@
+---
+# Tasks: the mesh of molecule_members on wg0 (either backend). Each node reaches every other one over IPv4 and IPv6
+# in the tunnel, with a handshake per peer; the key file is root, never world-readable; the private key appears
+# in no file the role rendered.
+- name: Every peer answers through the tunnel, with a handshake
+  ansible.builtin.include_tasks: handshake.yml
+  vars:
+    molecule_others: "{{ molecule_members | difference([inventory_hostname]) }}"
+    molecule_targets: >-
+      {{ molecule_others | map('extract', hostvars, 'molecule_index') | map('regex_replace', '^', '10.20.0.') | list
+         + molecule_others | map('extract', hostvars, 'molecule_index') | map('regex_replace', '^', 'fd20::') | list }}
+    molecule_peer_count: "{{ molecule_others | length }}"
+
+- name: Read the key file and its directory
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  register: molecule_key
+  loop:
+    - /etc/wireguard
+    - /etc/wireguard/wg0.key
+
+- name: The key is root's, readable by the backend only
+  ansible.builtin.assert:
+    that:
+      - molecule_key.results | map(attribute='stat.pw_name') | unique | list == ['root']
+      - molecule_key.results[0].stat.mode == '0750'
+      - molecule_key.results[0].stat.gr_name == 'systemd-network'
+      - molecule_key.results[1].stat.mode == molecule_key_mode
+      - molecule_key.results[1].stat.gr_name == molecule_group
+  vars:
+    molecule_group: "{{ 'systemd-network' if wireguard_backend == 'networkd' else 'root' }}"
+    molecule_key_mode: "{{ '0640' if wireguard_backend == 'networkd' else '0600' }}"
+
+# Test only: the key read to search for it; the role itself never reads it
+- name: Read the private key
+  ansible.builtin.slurp:
+    path: /etc/wireguard/wg0.key
+  register: molecule_private
+  no_log: true
+
+- name: Search the rendered files for the private key
+  ansible.builtin.command: grep -rlF -- {{ molecule_private.content | b64decode | trim }} /etc/systemd/network /etc/wireguard
+  register: molecule_grep
+  changed_when: false
+  failed_when: molecule_grep.rc > 1
+  no_log: true
+
+- name: The private key is only in its key file
+  ansible.builtin.assert:
+    that: molecule_grep.stdout_lines == ['/etc/wireguard/wg0.key']
+    fail_msg: "{{ molecule_grep.stdout_lines }}"
