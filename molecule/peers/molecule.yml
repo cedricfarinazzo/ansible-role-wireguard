@@ -71,7 +71,7 @@ provisioner:
         wireguard_endpoint: "{{ ansible_facts.default_ipv4.address }}:51820"
         wireguard_peers: >-
           {%- set o = [] -%}{%- for h in molecule_members if h != inventory_hostname -%}{%-
-          set _ = o.append({'host': h}) -%}{%- endfor -%}{{ o }}
+          set _ = o.append({'host': h} | combine({'persistent_keepalive': molecule_keepalive | int} if molecule_keepalive is defined else {})) -%}{%- endfor -%}{{ o }}
 verifier:
   name: ansible
 scenario:

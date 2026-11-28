@@ -1,3 +1,41 @@
 ---
 - name: A peer removed and added back on systemd-networkd
   ansible.builtin.import_playbook: ../../shared/peer_change.yml
+
+# A peer option change with the same allowed IPs: applied live, no route reported changed
+- name: Keepalive added, allowed IPs unchanged
+  hosts: nodes
+  gather_facts: false
+  tasks:
+    - name: Rerun with a keepalive on every peer
+      ansible.builtin.include_tasks: ../../shared/recap.yml
+      vars:
+        molecule_label: keepalive only
+        molecule_args:
+          - -e
+          - molecule_keepalive=25
+        molecule_expect: ok
+
+    - name: The peers changed live, the routes did not
+      ansible.builtin.assert:
+        that:
+          - molecule_sync is search('changed:')
+          - molecule_routes is not search('changed:')
+        fail_msg: "{{ molecule_run.stdout_lines[-30:] }}"
+      vars:
+        molecule_sync: >-
+          {{ (molecule_run.stdout.split('The running interface gets its peers, port and key]')[1:] | first
+             | default('')).split('TASK [')[0] }}
+        molecule_routes: >-
+          {{ (molecule_run.stdout.split('Routes follow the allowed IPs]')[1:] | first | default('')).split('TASK [')[0] }}
+      run_once: true
+
+    - name: Read the keepalive
+      ansible.builtin.command: wg show wg0 persistent-keepalive
+      register: molecule_ka
+      changed_when: false
+
+    - name: Every peer keeps alive every 25 s
+      ansible.builtin.assert:
+        that: molecule_ka.stdout_lines | map('split', '\t') | map('last') | unique | list == ['25']
+        fail_msg: "{{ molecule_ka.stdout_lines }}"
