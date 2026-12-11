@@ -11,13 +11,14 @@
       - wireguard_key_dir is not search(__wireguard_dotseg_re)
       - wireguard_networkd_dir is string and wireguard_networkd_dir is match(__wireguard_path_re)
       - wireguard_networkd_dir is not search(__wireguard_dotseg_re)
+      - wireguard_generate_psk is boolean
       - wireguard_rotate_key is boolean and wireguard_remove_key is boolean and wireguard_route_allowed_ips is boolean
       - wireguard_packages is sequence and wireguard_packages is not string and wireguard_packages is not mapping
       - wireguard_packages | map('string') | reject('match', __wireguard_package_re) | list | length == 0
     fail_msg: >-
       wireguard_state present|absent; wireguard_backend {{ __wireguard_backends | join('|') }}; wireguard_interface
       1-15 characters of A-Za-z0-9_=+.- ({{ wireguard_interface | to_json }}); wireguard_key_dir and wireguard_networkd_dir
-      absolute paths with no . or .. segment; wireguard_rotate_key, wireguard_remove_key, wireguard_route_allowed_ips
+      absolute paths with no . or .. segment; wireguard_generate_psk, wireguard_rotate_key, wireguard_remove_key, wireguard_route_allowed_ips
       booleans; wireguard_packages a list of package names
     quiet: true
 

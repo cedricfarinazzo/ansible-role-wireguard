@@ -12,7 +12,8 @@ show_usage() {
     echo "Scenarios: default (a three-node mesh on systemd-networkd: handshakes, IPv4 and IPv6, key modes, reruns),"
     echo "wg-quick (the same mesh on wg-quick, a peer change), peers (peers removed and added live, the other tunnels kept),"
     echo "hub-spoke (spokes behind NAT dial a hub, allowed_ips enforced), options (MTU, keepalive, fwmark, preshared key,"
-    echo "routes, two interfaces, key rotation), absent (interfaces and files removed, the key on request),"
+    echo "routes, two interfaces, key rotation), psk (a generated preshared key per pair: the same on both sides,"
+    echo "handshakes, kept on rerun, never printed), absent (interfaces and files removed, the key on request),"
     echo "failure (bad inputs refused, nothing written), check (check mode on fresh hosts writes nothing)."
     echo "Several distributions, or 'all', run in parallel; each writes .molecule-logs/<distro>.log."
     echo

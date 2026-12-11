@@ -25,3 +25,21 @@
     quiet: true
   vars:
     __wireguard_keys: "{{ __wireguard_peers_resolved | map(attribute='public_key') | select('match', __wireguard_key_re) | list }}"
+
+# A generated preshared key needs both sides: a one-sided setting would break the handshake
+- name: Each inventory peer agrees on wireguard_generate_psk
+  ansible.builtin.assert:
+    that:
+      - __wireguard_disagree | length == 0
+    fail_msg: >-
+      wireguard_peers {{ __wireguard_disagree | to_json }}: wireguard_generate_psk differs from this host's
+      ({{ wireguard_generate_psk }}) for {{ wireguard_interface }}; set it on both sides of each pair
+    quiet: true
+  vars:
+    __wireguard_disagree: >-
+      {{ wireguard_peers | selectattr('host', 'defined') | rejectattr('preshared_key', 'defined') | map(attribute='host')
+         | select('in', ansible_play_hosts) | list
+         | reject('in', ansible_play_hosts | map('extract', hostvars) | selectattr('wireguard_info', 'defined')
+           | selectattr('wireguard_info.' ~ wireguard_interface ~ '.generate_psk', 'defined')
+           | selectattr('wireguard_info.' ~ wireguard_interface ~ '.generate_psk', 'equalto', wireguard_generate_psk)
+           | map(attribute='inventory_hostname') | list) | list }}

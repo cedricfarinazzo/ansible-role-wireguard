@@ -51,6 +51,7 @@ jobs:
           - peers
           - hub-spoke
           - options
+          - psk
           - absent
           - failure
           - check

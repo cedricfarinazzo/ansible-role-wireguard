@@ -40,7 +40,17 @@ __wireguard_network: "{{ wireguard_networkd_dir }}/50-{{ wireguard_interface }}.
 __wireguard_quick_conf: /etc/wireguard/{{ wireguard_interface }}.conf
 
 # A secret (a preshared key) in any peer: every task that holds peers is no_log
-__wireguard_secret: "{{ wireguard_peers | select('mapping') | selectattr('preshared_key', 'defined') | list | length > 0 }}"
+__wireguard_secret: >-
+  {{ wireguard_generate_psk or wireguard_peers | select('mapping') | selectattr('preshared_key', 'defined') | list | length > 0 }}
+
+# wireguard_generate_psk: one key per inventory peer pair, in a file named by the hash of the sorted pair; owner is the
+# pair's lower inventory name, which generates it. An explicit preshared_key wins and takes no file.
+__wireguard_psk_dir: "{{ wireguard_key_dir }}/{{ wireguard_interface }}.psk.d"
+__wireguard_psk_peers: >-
+  {%- set out = [] -%}{%- if wireguard_generate_psk -%}{%- for p in wireguard_peers -%}{%-
+  if p.host is defined and p.preshared_key is not defined -%}{%- set pair = [inventory_hostname, p.host] | sort -%}{%-
+  set _ = out.append({'host': p.host, 'owner': pair[0], 'file': (pair | join(' ') | hash('sha1')) ~ '.psk'}) -%}{%-
+  endif -%}{%- endfor -%}{%- endif -%}{{ out }}
 
 # The host's own addresses as host prefixes: what an inventory peer allows for it by default
 __wireguard_host_prefixes: >-
@@ -55,7 +65,8 @@ __wireguard_peers_resolved: >-
   set _ = out.append({'name': p.name | default(p.host), 'host': p.host, 'public_key': i.public_key | default(''),
   'endpoint': p.endpoint if p.endpoint is defined else i.endpoint | default(''),
   'allowed_ips': p.allowed_ips if p.allowed_ips is defined else i.host_prefixes | default([]),
-  'persistent_keepalive': p.persistent_keepalive | default(0), 'preshared_key': p.preshared_key | default('')}) -%}{%-
+  'persistent_keepalive': p.persistent_keepalive | default(0),
+  'preshared_key': p.preshared_key | default((__wireguard_psk_map | default({}))[p.host] | default(''))}) -%}{%-
   else -%}{%- set _ = out.append({'name': p.name | default(''), 'public_key': p.public_key,
   'endpoint': p.endpoint | default(''), 'allowed_ips': p.allowed_ips | default([]),
   'persistent_keepalive': p.persistent_keepalive | default(0), 'preshared_key': p.preshared_key | default('')}) -%}{%-

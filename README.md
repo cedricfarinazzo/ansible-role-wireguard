@@ -82,6 +82,7 @@ wireguard_fwmark: ""
 wireguard_route_allowed_ips: true
 wireguard_peers: []
 wireguard_key_dir: /etc/wireguard
+wireguard_generate_psk: false
 wireguard_rotate_key: false
 wireguard_remove_key: false
 wireguard_packages:
@@ -106,6 +107,7 @@ Every value is checked before any change, and a bad one fails the run naming the
 | `wireguard_route_allowed_ips` | `true` | boolean | `true` adds a route through the interface for each peer's `allowed_ips` (networkd `RouteTable=main`, wg-quick `Table = auto`). `false` routes only the prefixes of the addresses themselves. |
 | `wireguard_peers` | `[]` | list of peer mappings, see below | This host's peers. A host lists only the peers it should have. |
 | `wireguard_key_dir` | `/etc/wireguard` | absolute path, no `.` or `..` segment | Where `<interface>.key` lives. The directory is root:systemd-network `0750` for both backends, and each key file keeps its own mode. |
+| `wireguard_generate_psk` | `false` | boolean | `true` gives each inventory peer pair a preshared key (a symmetric key on top of Curve25519, against a future quantum attack on the key exchange). The pair's first host in sorted inventory order makes it once with `wg genpsk`; the role copies it to the other host; both keep it in `<wireguard_key_dir>/<interface>.psk.d/` (root 0600). A rerun keeps it; delete both files to rotate. Set it on both sides of each pair (a run refuses a peer that differs); every task that holds peers is then `no_log`. An explicit `preshared_key` on a peer wins. |
 | `wireguard_rotate_key` | `false` | boolean | `true` makes a new private key on this run, and on every run while it stays true. Run every peer in the same play so they take the new public key. |
 | `wireguard_remove_key` | `false` | boolean | With `absent`, also removes the private key. Without it, the host keeps its identity for a later `present`. |
 | `wireguard_packages` | `[wireguard-tools]` | list of package names | Installed with `present`. `[]` installs nothing. |
@@ -155,7 +157,7 @@ The role opens no port and changes no sysctl. Let UDP `wireguard_listen_port` in
 
 ### Removal
 
-`wireguard_state: absent` stops `wg-quick@<interface>`, removes the wg-quick and networkd files of that interface, deletes the link and reloads networkd. The private key stays, so the host keeps its public key if the interface comes back; `wireguard_remove_key: true` removes it too. `wireguard-tools` stays installed.
+`wireguard_state: absent` stops `wg-quick@<interface>`, removes the wg-quick and networkd files of that interface, deletes the link and reloads networkd. The private key stays, so the host keeps its public key if the interface comes back; `wireguard_remove_key: true` removes it and the generated preshared keys too. `wireguard-tools` stays installed.
 
 ## 🎯 Usage Examples
 
@@ -239,6 +241,17 @@ wireguard_peers:
 
 For the device's own configuration, read the host's public key from the `wireguard_public_key` fact, or on the host with `wg show wg0 public-key`.
 
+### A generated preshared key on a mesh
+
+```yaml
+# group_vars of every mesh member
+wireguard_generate_psk: true
+wireguard_peers:
+  - host: node-b
+```
+
+Each pair gets its own key; the controller reads it from the first host and writes it to the second, without printing it.
+
 ### Two interfaces on one host
 
 ```yaml
@@ -283,6 +296,7 @@ tests/validate.test.sh                   # the input checks
 | `wg-quick` | The same mesh on wg-quick (key and file root `0600`, `wg-quick@wg0` enabled, no networkd file), idempotence, then the peer change of `peers` |
 | `peers` | A member removed from the mesh by a rerun of the others, then added back: the removed key is gone from `wg show`, the kept session is never reset (handshake time and transfer counters only grow), and the full mesh answers again |
 | `hub-spoke` | Spokes with no port and no endpoint dial the hub with a keepalive. The hub's file has no endpoint, and it learns both spokes from their keepalives alone. Spoke to spoke fails with ENOKEY (no peer holds the address); a source outside a spoke's `allowed_ips` is dropped by the hub. Then, with the subnet allowed and forwarding on the hub, spoke to spoke answers through it, and only the spokes changed |
+| `psk` | Three-node mesh on networkd with `wireguard_generate_psk`: every peer has a preshared key, the same on both sides of a pair and different per pair, files root 0600; handshakes; check mode, idempotence; a rerun at `-vvv --diff` changes nothing, keeps every key and prints none; a host that disagrees is refused |
 | `options` | Two interfaces per node, wg0 on networkd and wg1 on wg-quick: MTU 1380 and 1300 (`ip link`); fwmark, keepalive 7 and 9, the preshared key and the ports (`wg show`); a routed subnet on wg0 and no route on wg1 with routes off; a dial-out node on wg1; handshakes on both, IPv6 on wg1; no preshared key at `-vvv --diff`. Key rotation: new keys on both interfaces, the peers take them in the same run and answer again, and a rerun keeps them |
 | `absent` | One node per backend: absent removes the link, the files and the service and keeps the key; a rerun changes nothing; `wireguard_remove_key` removes the key; networkd still runs |
 | `failure` | A newline in the interface name, an address, an endpoint or a key; a bad CIDR; a duplicate address; an unknown inventory peer; a peer that failed before publishing its key; a peer outside the play. Each fails naming the input, nothing changes, and the tunnel still answers |

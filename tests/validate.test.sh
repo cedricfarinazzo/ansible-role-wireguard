@@ -61,6 +61,7 @@ bad "an interface name with an embedded newline" '{"wireguard_interface": "wg0\n
 bad "an interface name with a slash" '{"wireguard_interface": "../wg0"}'
 bad "a relative key dir" '{"wireguard_key_dir": "etc/wireguard"}'
 bad "a key dir with .." '{"wireguard_key_dir": "/etc/../tmp"}'
+bad "generate_psk as a string" '{"wireguard_generate_psk": "yes"}'
 bad "rotate as a string" '{"wireguard_rotate_key": "yes"}'
 bad "addresses as a string" '{"wireguard_addresses": "10.20.0.1/24"}'
 bad "an address without a prefix" '{"wireguard_addresses": ["10.20.0.1"]}'

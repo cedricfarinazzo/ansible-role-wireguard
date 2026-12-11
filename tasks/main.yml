@@ -14,6 +14,9 @@
     - name: Peers
       ansible.builtin.include_tasks: peers.yml
 
+    - name: Preshared keys
+      ansible.builtin.include_tasks: psk.yml
+
     - name: Systemd-networkd interface
       ansible.builtin.include_tasks: networkd.yml
       when: wireguard_backend == 'networkd'

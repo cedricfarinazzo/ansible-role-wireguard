@@ -52,10 +52,15 @@
     - __wireguard_networkd_active.rc == 0
     - __wireguard_removed.results[1:] | selectattr('changed') | list | length > 0
 
-- name: The private key is removed
+- name: The private key and preshared keys are removed
   ansible.builtin.file:
-    path: "{{ __wireguard_key_file }}"
+    path: "{{ __wireguard_item }}"
     state: absent
+  loop:
+    - "{{ __wireguard_key_file }}"
+    - "{{ __wireguard_psk_dir }}"
+  loop_control:
+    loop_var: __wireguard_item
   when: wireguard_remove_key
 
 - name: The interface is gone from the facts
