@@ -1,0 +1,72 @@
+---
+# A rerun at -vvv --diff changes nothing, prints no preshared key and keeps every key; a peer that disagrees on
+# wireguard_generate_psk is refused.
+- name: Rerun
+  hosts: nodes
+  gather_facts: false
+  vars:
+    molecule_inv: "{{ lookup('ansible.builtin.env', 'MOLECULE_INVENTORY_FILE') | dirname }}"
+  tasks:
+    - name: Read the preshared keys before
+      ansible.builtin.command: wg show wg0 preshared-keys
+      register: molecule_before
+      changed_when: false
+
+    - name: Rerun at -vvv --diff
+      ansible.builtin.include_tasks: ../../shared/recap.yml
+      vars:
+        molecule_label: verbose
+        molecule_args:
+          - -vvv
+          - --diff
+        molecule_expect: ok
+
+    - name: Read the preshared keys after
+      ansible.builtin.command: wg show wg0 preshared-keys
+      register: molecule_after
+      changed_when: false
+
+    - name: Nothing changed, no key rotated, no key printed
+      ansible.builtin.assert:
+        that:
+          - molecule_run.stdout is not search('changed=[1-9]')
+          - molecule_after.stdout == molecule_before.stdout
+          - molecule_before.stdout_lines | map('split') | map('last') | select('in', molecule_run.stdout) | list | length == 0
+        fail_msg: "{{ molecule_run.stdout_lines[-6:] }}"
+
+    # host_vars beside Molecule's inventory: an -e value applies to every host
+    - name: The host_vars folder exists
+      ansible.builtin.file:
+        path: "{{ molecule_inv }}/host_vars"
+        state: directory
+        mode: "0755"
+      delegate_to: localhost
+      run_once: true
+
+    - name: One host without wireguard_generate_psk
+      ansible.builtin.copy:
+        content: "wireguard_generate_psk: false\n"
+        dest: "{{ molecule_inv }}/host_vars/{{ groups.nodes[0] }}.yml"
+        mode: "0644"
+      delegate_to: localhost
+      run_once: true
+
+    - name: Rerun with the disagreeing host
+      ansible.builtin.include_tasks: ../../shared/recap.yml
+      vars:
+        molecule_label: disagree
+        molecule_args: []
+        molecule_expect: fail
+
+    - name: The host agrees again
+      ansible.builtin.file:
+        path: "{{ molecule_inv }}/host_vars/{{ groups.nodes[0] }}.yml"
+        state: absent
+      delegate_to: localhost
+      run_once: true
+
+    - name: Refused by the agreement check
+      ansible.builtin.assert:
+        that:
+          - molecule_run.stdout is search('wireguard_generate_psk differs')
+        fail_msg: "{{ molecule_run.stdout_lines[-20:] }}"

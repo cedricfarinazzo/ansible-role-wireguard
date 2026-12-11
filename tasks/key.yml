@@ -55,6 +55,6 @@
       {{ wireguard_info | default({}) | combine({wireguard_interface: {
            'public_key': __wireguard_public_key, 'addresses': wireguard_addresses,
            'host_prefixes': __wireguard_host_prefixes, 'endpoint': wireguard_endpoint,
-           'listen_port': wireguard_listen_port}}) }}
+           'listen_port': wireguard_listen_port, 'generate_psk': wireguard_generate_psk}}) }}
   vars:
     __wireguard_public_key: "{{ __wireguard_pubkey.stdout | default('') | trim }}"

@@ -1,0 +1,53 @@
+---
+# Each pair holds one preshared key, the same on both sides, distinct from every other pair; files root 0600;
+# every tunnel answers with it.
+- name: Verify
+  hosts: nodes
+  gather_facts: false
+  tasks:
+    - name: Read the preshared keys per peer public key
+      ansible.builtin.command: wg show wg0 preshared-keys
+      register: molecule_psks
+      changed_when: false
+
+    - name: Read the public key
+      ansible.builtin.command: wg show wg0 public-key
+      register: molecule_pub
+      changed_when: false
+
+    - name: Read the preshared key files
+      ansible.builtin.find:
+        paths: /etc/wireguard/wg0.psk.d
+      register: molecule_files
+
+    - name: Every peer has a preshared key, one file each, root 0600
+      ansible.builtin.assert:
+        that:
+          - molecule_psks.stdout_lines | length == 2
+          - molecule_psks.stdout is not search('[(]none[)]')
+          - molecule_psks.stdout_lines | map('split') | map('last') | unique | length == 2
+          - molecule_files.files | length == 2
+          - molecule_files.files | rejectattr('mode', 'equalto', '0600') | list | length == 0
+          - molecule_files.files | rejectattr('pw_name', 'equalto', 'root') | list | length == 0
+
+    - name: Both sides of each pair hold the same key
+      ansible.builtin.assert:
+        that:
+          - __mine == __theirs
+        fail_msg: pair {{ inventory_hostname }} / {{ item }} differs
+      loop: "{{ groups['nodes'] | difference([inventory_hostname]) }}"
+      vars:
+        __mine: >-
+          {{ (molecule_psks.stdout_lines | map('split') | selectattr('0', 'equalto', hostvars[item].molecule_pub.stdout)
+             | first)[1] }}
+        __theirs: >-
+          {{ (hostvars[item].molecule_psks.stdout_lines | map('split') | selectattr('0', 'equalto', molecule_pub.stdout)
+             | first)[1] }}
+      no_log: true
+
+    - name: Every tunnel answers
+      ansible.builtin.include_tasks: ../../shared/handshake.yml
+      vars:
+        molecule_targets: >-
+          {{ groups['nodes'] | difference([inventory_hostname]) | map('extract', hostvars, 'molecule_index')
+             | map('regex_replace', '^', '10.60.0.') | list }}

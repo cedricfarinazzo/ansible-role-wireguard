@@ -1,0 +1,63 @@
+---
+# One preshared key per inventory peer pair: the host first in inventory order generates it once (wg genpsk, never
+# rotated by a rerun), the other copies it; both read it as a secret, never printed (no_log).
+- name: The preshared key directory exists
+  ansible.builtin.file:
+    path: "{{ __wireguard_psk_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  when: __wireguard_psk_peers | length > 0
+
+- name: A preshared key is generated once per pair, by its first host
+  ansible.builtin.shell: |
+    set -eu
+    umask 077
+    wg genpsk > '{{ __wireguard_psk_dir }}/{{ __wireguard_item.file }}.new'
+    mv -f '{{ __wireguard_psk_dir }}/{{ __wireguard_item.file }}.new' '{{ __wireguard_psk_dir }}/{{ __wireguard_item.file }}'
+  args:
+    executable: /bin/sh
+    creates: "{{ __wireguard_psk_dir }}/{{ __wireguard_item.file }}"
+  loop: "{{ __wireguard_psk_peers | selectattr('owner', 'equalto', inventory_hostname) | list }}"
+  loop_control:
+    loop_var: __wireguard_item
+    label: "{{ __wireguard_item.host }}"
+  no_log: true
+  when: __wireguard_tools
+
+- name: Read each pair's preshared key from its first host
+  ansible.builtin.slurp:
+    path: "{{ __wireguard_psk_dir }}/{{ __wireguard_item.file }}"
+  loop: "{{ __wireguard_psk_peers }}"
+  loop_control:
+    loop_var: __wireguard_item
+    label: "{{ __wireguard_item.host }}"
+  delegate_to: "{{ __wireguard_item.owner }}"
+  register: __wireguard_psk_read
+  # A host new in check mode has no key yet: its peers render without one
+  failed_when: __wireguard_psk_read.content is not defined and not ansible_check_mode
+  no_log: true
+
+- name: The second host of each pair holds a copy
+  ansible.builtin.copy:
+    content: "{{ __wireguard_item.content | b64decode }}"
+    dest: "{{ __wireguard_psk_dir }}/{{ __wireguard_item.__wireguard_item.file }}"
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ __wireguard_psk_read.results | default([]) | selectattr('content', 'defined') | list }}"
+  loop_control:
+    loop_var: __wireguard_item
+    label: "{{ __wireguard_item.__wireguard_item.host }}"
+  when: __wireguard_item.__wireguard_item.owner != inventory_hostname
+  no_log: true
+
+- name: The preshared keys are known to the templates
+  ansible.builtin.set_fact:
+    __wireguard_psk_map: >-
+      {{ dict(__wireguard_psk_read.results | default([]) | selectattr('content', 'defined')
+         | map(attribute='__wireguard_item.host')
+         | zip(__wireguard_psk_read.results | default([]) | selectattr('content', 'defined')
+         | map(attribute='content') | map('b64decode') | map('trim'))) }}
+  no_log: true
